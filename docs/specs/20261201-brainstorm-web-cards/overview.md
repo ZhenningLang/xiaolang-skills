@@ -50,21 +50,21 @@ Planned at: 70d0614 · 2026-12-01
 
 [U-BEH-2] 生成提示词里的 `Assigned cards:` 只放每张卡的 `id` 与 `text`，可选键不进提示词（满足 U-CTR-2）。取材步骤要求把日期同时写进卡片正文（例「2026-08：LTK 上线品牌端 agent」），子代理才能看到时间。
 
-[U-BEH-3] 确认页每张卡在 id 旁显示类别标签（有 category 时）和出处链接（有 source 时，`target="_blank" rel="noopener noreferrer"`，链接文本显示域名，日期附后）；正文仍可改、可删，改过正文的卡显示「已改」标记；新增「添加卡片」按钮，新卡有正文框和一个可选的链接框，id 由页面按 `u01`、`u02` … 取未占用的值。提交时保留每张卡的可选键（改过正文的卡保留原出处）；确认答案校验（`review.py`）按 U-BEH-1 的同一规则校验可选键，校验逻辑复用 brainstorm.py 的单卡校验函数，不另写一份。
+[U-BEH-3] 确认页每张卡在 id 旁显示类别标签（有 category 时）和出处链接（有 source 时，`target="_blank" rel="noopener noreferrer"`，链接文本显示域名，日期附后）；正文仍可改、可删，改过正文的卡显示「已改」标记；新增「添加卡片」按钮，新卡有正文框和一个可选的链接框，id 由页面按 `u01`、`u02` … 取未占用的值。提交时保留每张卡的可选键（改过正文的卡保留原出处）；确认答案校验（`review.py`）按 U-BEH-1 的同一规则校验可选键，校验逻辑复用 brainstorm.py 的单卡校验函数，不另写一份。 校验函数统一抛 ValueError，read_cards 把它转成 RunError（CLI 报错形态不变），review.py 直接用 ValueError（HTTP 返回 400、不写确认文件）；集合级的重复 id 检查保留在两处原位。草稿没有卡片、用户在页面上加了卡时，提交的 cards_source 为 user，review.py 接受「草稿为 null、答案有卡且为 user」这一种变化。新卡 id 从已有 id 集合里找第一个空缺的 `uNN`（已有 u01、u03 时取 u02）。
 
-[U-BEH-4] report.html 与 report.md 末尾新增「材料卡」附录（与现有折叠区风格一致）：逐张列出 id、类别、正文、出处链接与日期；没有卡片时不出这一节。卡片由 agent 整理时，附录开头沿用现有「卡片由 agent 整理」那句。
+[U-BEH-4] report.html 与 report.md 末尾新增「材料卡」附录（与现有折叠区风格一致）：逐张列出 id、类别、正文、出处链接与日期；没有卡片时不出这一节。卡片由 agent 整理时，附录开头沿用现有「卡片由 agent 整理」那句。 附录正文要转义（HTML）并按行缩进或引用（md），保证卡片正文里像 `### 1.` 或 `- **…**` 的行不会被报告计数校验（`skills/think-brainstorm/scripts/brainstorm.py:1079`）误算为机制或点子。
 
 [U-BEH-5] `methods/library.jsonl` 新增一行 `peer-moves`，英文指令文本为：「First list concrete moves that other companies in this field or next to it have made: from the cards where they give any, otherwise from what you know, and name the company each time. Every idea must copy one such move into this situation, do its opposite, or do what those companies cannot do here; say which move it starts from.」`methods/i18n/en.json` 加名字「Peer moves」，`methods/i18n/zh.json` 加名字「同行动作」和中文翻译。文本里「otherwise from what you know」一句按 [U-DEC-2] 的裁决保留或删去。
 
-[U-BEH-6] SKILL.md 步骤 3 之前新增「取材」步骤（正文要点）：用户没给材料或材料明显不够时，主代理按四类各派一个可以联网的调研子代理（类别与 `category` 对应：market、peer、prior、failure）；每个子代理返回带出处链接和日期的短事实，主代理逐条切成卡（一条事实一张卡，正文写日期，`source`、`date`、`category` 填全），没有出处的事实不做成卡；`--cards-source agent`。说明这一步只产材料、不产点子；给出一段可直接派发的调研简报模板（问题、类别、每类条数上限 8、出处要求、不要写点子）。SKILL.md 的卡片格式说明（「A row has exactly the keys `id` and `text`」）改为列出可选键。
+[U-BEH-6] SKILL.md 步骤 3 之前新增「取材」步骤（正文要点）：用户没给材料或材料明显不够时，主代理按四类各派一个可以联网的调研子代理（类别与 `category` 对应：market、peer、prior、failure）；每个子代理返回带出处链接和日期的短事实，主代理逐条切成卡（一条事实一张卡，正文写日期，`source`、`date`、`category` 填全），没有出处的事实不做成卡；`--cards-source agent`。说明这一步只产材料、不产点子；给出一段可直接派发的调研简报模板（问题、类别、每类条数上限 8、出处要求、不要写点子）。SKILL.md 的卡片格式说明（「A row has exactly the keys `id` and `text`」）改为列出可选键。 同步改当前说明：SKILL.md 元数据 version 从 1.0 升到 1.1（仓库 `AGENTS.md:5` 要求行为变更升版本）；SKILL.md 与两份 README 里描述「四个默认、十八个方法」的当前用法改成「十九个方法，四个已测默认，有同行卡时同行动作也默认勾上」，历史实验仍写十八个；SKILL.md 的子代理规则段写明联网只给取材子代理，出点子等子代理的规则不变。
 
-[U-BEH-7] 确认页方法默认勾选按 [U-DEC-1] 的裁决处理；确认页「与已测设置的差异」清单在勾选 peer-moves 时照常列出（现有差异逻辑已覆盖「勾了非默认方法」）。
+[U-BEH-7] 确认页方法默认勾选按 [U-DEC-1] 的裁决处理。「与已测设置的差异」不能再拿默认勾选集合做基准（改动前 review_page.html 的 defaults() 同时被 deviations() 用作已测基准，第五个方法被自动勾上后差异提示会消失——spec review 第 1 轮 B1 实测）：草稿里每个方法项另带 `measured`（仅已测四个为 true），deviations() 以 measured 集合为基准，default 只决定初始勾选。于是勾着 peer-moves 一定列出方法差异；只选回已测四个不列方法差异。
 
 ## 待决策
 
-[U-DEC-1] 卡片里有「同行动作」类卡时，「同行动作」方法要不要在确认页默认勾上。
+[U-DEC-1] 卡片里有「同行动作」类卡时，「同行动作」方法要不要在确认页默认勾上。 裁决（owner 2026-12-01）：有同行类卡（任一卡 category=peer）就默认勾上；确认页照常标出不在已测设置内；没有同行卡时默认仍是已测四个。
 
-[U-DEC-2] 没有同行类卡片时，「同行动作」方法让子代理凭自己知道的同行做法发散（可能记错或过时），还是只认卡片里的同行事实。
+[U-DEC-2] 没有同行类卡片时，「同行动作」方法让子代理凭自己知道的同行做法发散（可能记错或过时），还是只认卡片里的同行事实。 裁决（owner 2026-12-01）：允许凭记忆，但必须点名公司和动作；U-BEH-5 文本保留「otherwise from what you know」。
 
 ## 边界
 
@@ -111,7 +111,7 @@ Planned at: 70d0614 · 2026-12-01
 
 ## 翻车假设
 
-[U-SPK-1] If 评测工具（`evals/`、`tools/`）依赖 read_cards 对多余键报错或依赖提示词里卡片对象的完整形状, 加可选键后评测结果会悄悄变化。处置：实现前 grep 全部调用方并在 PR 写明；U-CTR-2 的逐字节测试兜底。
+[U-SPK-1] If 评测工具（`evals/`、`tools/`）依赖 read_cards 对多余键报错或依赖提示词里卡片对象的完整形状, 加可选键后评测结果会悄悄变化。处置：已验证——2026-12-01 grep 全仓：技能目录外只有 `evals/brainstorm/e2e.py:61` 从提示词的 `Assigned cards:` 段取每张卡的 `id`，`evals/brainstorm/prompts.py:36` 是评测自带的提示词副本，都不受可选键影响；没有别处调用 read_cards。U-CTR-2 的逐字节测试继续兜底。
 
 [U-SPK-2] If 用户在确认页改了某张卡的正文、事实已不再是出处所说, 出处链接会给错的事实背书。处置：接受风险——页面在改过正文的卡旁显示「已改」标记，报告附录照样列出处，由用户负责。
 
