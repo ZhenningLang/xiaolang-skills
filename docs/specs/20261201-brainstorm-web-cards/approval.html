@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>头脑风暴技能补「联网取材」· 审批页</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: oklch(97.4% 0.009 80); --surface: oklch(99.2% 0.005 80);
+  --text: oklch(23% 0.018 255); --muted: oklch(50% 0.014 255); --faint: oklch(68% 0.012 255);
+  --border: oklch(89% 0.012 80); --accent: oklch(56% 0.14 38); --accent-soft: oklch(93% 0.035 45);
+  --code-bg: oklch(24% 0.015 255); --code-fg: oklch(93% 0.008 80); --paper: oklch(99.2% 0.005 80);
+  --tip: oklch(50% 0.085 170); --warn: oklch(58% 0.12 70); --important: oklch(50% 0.1 300); --caution: oklch(52% 0.16 25);
+  --serif: "Songti SC", "Noto Serif SC", "Source Han Serif SC", "STSong", serif;
+  --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: oklch(19% 0.012 255); --surface: oklch(23% 0.014 255);
+    --text: oklch(93% 0.008 80); --muted: oklch(72% 0.012 255); --faint: oklch(55% 0.012 255);
+    --border: oklch(33% 0.014 255); --accent: oklch(72% 0.13 42); --accent-soft: oklch(31% 0.05 42);
+    --code-bg: oklch(15% 0.012 255);
+    --tip: oklch(74% 0.09 170); --warn: oklch(78% 0.11 75); --important: oklch(74% 0.09 300); --caution: oklch(72% 0.13 25);
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 16px; line-height: 1.75; -webkit-font-smoothing: antialiased; }
+main { max-width: 760px; margin: 0 auto; padding: clamp(32px, 7vw, 80px) 16px 64px; }
+.masthead { margin-bottom: 32px; }
+.kicker { margin: 0 0 8px; color: var(--accent); font-size: 13px; font-weight: 600; letter-spacing: 0.08em; }
+.masthead h1 { font-family: var(--serif); font-size: clamp(32px, 6vw, 48px); line-height: 1.15; margin: 0; font-weight: 700; }
+.doc { counter-reset: sec; }
+.doc > p.lede { font-size: 18px; color: var(--muted); margin: -16px 0 32px; }
+h1, h2, h3, h4, h5, h6 { font-family: var(--serif); line-height: 1.3; margin: 2em 0 0.6em; }
+.doc h1 { font-size: 32px; }
+.doc h2 { font-size: 24px; display: flex; align-items: baseline; gap: 12px; margin-top: 56px; padding-top: 24px; border-top: 1px solid var(--border); }
+.doc h2::before { counter-increment: sec; content: counter(sec, decimal-leading-zero); color: var(--accent); font-size: 14px; font-weight: 400; min-width: 1.6em; }
+.doc h3 { font-size: 20px; }
+.doc h4, .doc h5, .doc h6 { font-family: var(--sans); font-size: 16px; }
+p { margin: 0.8em 0; }
+strong { font-weight: 600; }
+a { color: var(--accent); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+ul, ol { padding-left: 1.4rem; }
+li { margin: 0.35em 0; }
+li::marker { color: var(--faint); }
+ol > li::marker { color: var(--accent); font-weight: 600; }
+code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 0.88em; background: var(--accent-soft); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--code-bg); color: var(--code-fg); padding: 16px; border-radius: 8px; font-size: 14px; line-height: 1.6; }
+pre code { background: none; padding: 0; color: inherit; }
+table { width: 100%; border-collapse: collapse; margin: 24px 0; font-size: 15px; }
+th, td { border-bottom: 1px solid var(--border); padding: 10px 12px 10px 0; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+th { font-weight: 600; color: var(--muted); font-size: 13px; letter-spacing: 0.04em; border-bottom: 2px solid var(--text); }
+td code, th code { overflow-wrap: anywhere; }
+blockquote { margin: 24px 0; padding: 4px 0 4px 20px; border-left: 3px solid var(--accent); color: var(--muted); }
+hr { border: 0; border-top: 1px solid var(--border); margin: 40px 0; }
+.colophon { margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--border); color: var(--faint); font-size: 13px; }
+.diagram-figure { margin: 24px 0; padding: 16px; background: var(--paper); border: 1px solid var(--border); border-radius: 8px; overflow-x: auto; text-align: center; color: oklch(23% 0.018 255); }
+.diagram-figure svg { height: auto; } /* 不设 max-width：宽图保持自然尺寸，figure 的 overflow-x 负责滚动 */
+table.state-transitions { margin-top: -0.4rem; font-size: 14px; }
+table.state-transitions caption { caption-side: top; text-align: left; color: var(--muted); font-size: 13px; padding: 0 0 6px; }
+table.state-transitions td.st-num { width: 2.2em; text-align: center; font-size: 1.1rem; color: var(--accent); }
+.image-figure { margin: 24px 0; padding: 12px; background: var(--paper); border: 1px solid var(--border); border-radius: 8px; text-align: center; }
+.image-figure img { max-width: 100%; height: auto; border-radius: 4px; }
+.image-figure figcaption { color: oklch(50% 0.014 255); font-size: 13px; margin-top: 8px; }
+blockquote.alert { --tone: var(--accent); color: var(--text); margin: 24px 0; padding: 14px 18px; border-left: 3px solid var(--tone); background: var(--surface); border-radius: 0 8px 8px 0; }
+blockquote.alert p { margin: 0.3em 0; }
+blockquote.alert .alert-label { margin: 0 0 4px; font-weight: 600; font-size: 13px; letter-spacing: 0.04em; color: var(--tone); }
+blockquote.alert-tip { --tone: var(--tip); }
+blockquote.alert-warning { --tone: var(--warn); }
+blockquote.alert-important { --tone: var(--important); }
+blockquote.alert-caution { --tone: var(--caution); }
+sup.regid { font-size: 0.66em; color: var(--faint); margin-left: 2px; white-space: nowrap; font-family: ui-monospace, monospace; }
+pre.wireframe { white-space: pre; overflow-x: auto; background: var(--surface); color: var(--text); border: 1px dashed var(--border); border-radius: 8px; padding: 14px 16px; line-height: 1.35; }
+pre.wireframe::before { content: "页面示意（线框）"; display: block; color: var(--muted); font-size: 12px; font-family: var(--sans); margin-bottom: 8px; }
+.layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 0 24px; max-width: 1080px; margin: 0 auto; }
+.layout main { margin: 0; min-width: 0; }
+.sidebar { position: sticky; top: 0; align-self: start; max-height: 100vh; overflow-y: auto; padding: 80px 0 32px 16px; font-size: 14px; }
+.back-link { display: inline-block; border: 1px solid var(--border); border-radius: 999px; padding: 4px 14px; margin-bottom: 16px; text-decoration: none; }
+.toc-title { color: var(--faint); font-size: 12px; letter-spacing: 0.06em; margin: 8px 0 4px; }
+ul.toc { list-style: none; padding-left: 0; margin: 0; }
+ul.toc li { margin: 2px 0; }
+ul.toc a { display: block; padding: 4px 8px; border-radius: 4px; color: var(--muted); text-decoration: none; overflow-wrap: anywhere; }
+ul.toc a:hover { background: var(--accent-soft); color: var(--accent); }
+h2[id], h3[id] { scroll-margin-top: 16px; }
+@media (max-width: 1000px) { .layout { display: block; } .sidebar { position: static; max-height: none; padding: 24px 16px 0; } }
+</style>
+</head>
+<body>
+<div class="layout">
+<nav class="sidebar"><a class="back-link" href="index.html">← 返回导航</a><div class="toc-title">本页目录</div><ul class="toc"><li><a href="#1.-现在哪儿坏了、不改会怎样">1. 现在哪儿坏了、不改会怎样</a></li><li><a href="#2.-要你拍的-2-件事">2. 要你拍的 2 件事</a></li><li><a href="#3.-撤不回来的与会变的">3. 撤不回来的与会变的</a></li><li><a href="#4.-代价、新增依赖与运维负担">4. 代价、新增依赖与运维负担</a></li><li><a href="#5.-分几期、多久、每期拿到什么、怎么算做完">5. 分几期、多久、每期拿到什么、怎么算做完</a></li><li><a href="#6.-最可能翻车的假设">6. 最可能翻车的假设</a></li><li><a href="#7.-已定死不用你看的">7. 已定死不用你看的</a></li><li><a href="#8.-没写进这一页的">8. 没写进这一页的</a></li></ul></nav>
+<main>
+<header class="masthead">
+<h1>头脑风暴技能补「联网取材」· 审批页</h1>
+</header>
+<article class="doc">
+<p>Audience:   P1 审批 owner Scope:      头脑风暴技能补「联网取材」与「同行动作」方法的审批页——要拍的 2 件事、会变什么、怎么算做完 / Non-scope: 实现细节（见 overview.md） State:      approved Genre:      G-APPROVAL Code-Root:  /Users/zhenninglang/Projects/xiaolang-skills-web-cards Prefixes:   U-DEC, U-BEH, U-CTR, U-ACC, U-NG, U-SPK, U-DIAG, U-DEP</p>
+<h1>头脑风暴技能补「联网取材」· 审批页</h1>
+<figure class="diagram-figure"><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" data-d2-version="v0.9.0" preserveAspectRatio="xMinYMin meet" viewBox="0 0 605 1038" width="605" height="1038"><svg class="d2-4127109365 d2-svg" width="605" height="1038" viewBox="-4 -5 605 1038"><rect x="-4" y="-5" width="605" height="1038" rx="0" fill="#FFFFFF" class=" fill-N7" stroke-width="0" /><style type="text/css"><![CDATA[
+.d2-4127109365 .text-bold {
+	font-family: "d2-4127109365-font-bold";
+}
+@font-face {
+	font-family: d2-4127109365-font-bold;
+	src: url("data:application/font-woff;base64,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");
+}
+.d2-4127109365 .text-italic {
+	font-family: "d2-4127109365-font-italic";
+}
+@font-face {
+	font-family: d2-4127109365-font-italic;
+	src: url("data:application/font-woff;base64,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");
+}]]></style><style type="text/css"><![CDATA[.shape {
+  shape-rendering: geometricPrecision;
+  stroke-linejoin: round;
+}
+.connection {
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.blend {
+  mix-blend-mode: multiply;
+  opacity: 0.5;
+}
+
+		.d2-4127109365 .fill-N1{fill:#0A0F25;}
+		.d2-4127109365 .fill-N2{fill:#676C7E;}
+		.d2-4127109365 .fill-N7{fill:#FFFFFF;}
+		.d2-4127109365 .fill-B1{fill:#0A0F25;}
+		.d2-4127109365 .fill-B6{fill:#EEF1F8;}
+		.d2-4127109365 .stroke-B1{stroke:#0A0F25;}
+		.d2-4127109365 .stroke-B2{stroke:#676C7E;}.appendix text.text{fill:#0A0F25}.md{--color-fg-default:#0A0F25;--color-fg-muted:#676C7E;--color-fg-subtle:#9499AB;--color-canvas-default:#FFFFFF;--color-canvas-subtle:#EEF1F8;--color-border-default:#0A0F25;--color-border-muted:#676C7E;--color-neutral-muted:#EEF1F8;--color-accent-fg:#676C7E;--color-accent-emphasis:#676C7E;--color-attention-subtle:#676C7E;--color-danger-fg:red;}.light-code{display: block}.dark-code{display: none}]]></style><g class="6LCD56CU5Yqp5omL"><g class="shape" ><rect x="21" y="12" width="205" height="66" stroke="#0A0F25" fill="#EEF1F8" class=" stroke-B1 fill-B6" style="stroke-width:2;" /></g><text x="123.5" y="50.5" fill="#0A0F25" class="text-bold fill-N1" style="text-anchor:middle;font-size:16px">上网查资料的助手</text></g><g class="5p2Q5paZ5Y2h"><g class="shape" ><rect x="21" y="239" width="205" height="66" stroke="#0A0F25" fill="#EEF1F8" class=" stroke-B1 fill-B6" style="stroke-width:2;" /></g><text x="123.5" y="277.5" fill="#0A0F25" class="text-bold fill-N1" style="text-anchor:middle;font-size:16px">材料卡（带出处）</text></g><g class="56Gu6K6k6aG1"><g class="shape" ><rect x="91" y="476" width="211" height="66" stroke="#0A0F25" fill="#EEF1F8" class=" stroke-B1 fill-B6" style="stroke-width:2;" /></g><text x="196.5" y="514.5" fill="#0A0F25" class="text-bold fill-N1" style="text-anchor:middle;font-size:16px">你看的确认页 · 拍 ①</text></g><g class="5Ye654K55a2Q55qE5Yqp5omL"><g class="shape" ><rect x="192" y="713" width="266" height="66" stroke="#0A0F25" fill="#EEF1F8" class=" stroke-B1 fill-B6" style="stroke-width:2;" /></g><text x="325" y="751.5" fill="#0A0F25" class="text-bold fill-N1" style="text-anchor:middle;font-size:16px">出点子的助手（不上网）</text></g><g class="5ZCM6KGM5Yqo5L2c"><g class="shape" ><rect x="322" y="476" width="262" height="66" stroke="#0A0F25" fill="#EEF1F8" class=" stroke-B1 fill-B6" style="stroke-width:2;" /></g><text x="453" y="514.5" fill="#0A0F25" class="text-bold fill-N1" style="text-anchor:middle;font-size:16px">同行动作这种想法 · 拍 ①②</text></g><g class="5oql5ZGK"><g class="shape" ><rect x="157" y="950" width="145" height="66" stroke="#0A0F25" fill="#EEF1F8" class=" stroke-B1 fill-B6" style="stroke-width:2;" /></g><text x="229.5" y="988.5" fill="#0A0F25" class="text-bold fill-N1" style="text-anchor:middle;font-size:16px">最后的报告</text></g><g class="KOiwg-eglOWKqeaJiyAtJmd0OyDmnZDmlpnljaEpWzBd"><marker id="mk-d2-4127109365-3488378134" markerWidth="10" markerHeight="12" refX="7" refY="6" viewBox="0 0 10 12" orient="auto" markerUnits="userSpaceOnUse"> <polygon points="0,0 10,6 0,12" fill="#0A0F25" class="connection fill-B1" stroke-width="2" /> </marker><path d="M 123.749001 80 L 123.749001 235" stroke="#0A0F25" fill="none" class="connection stroke-B1" style="stroke-width:2;" marker-end="url(#mk-d2-4127109365-3488378134)" mask="url(#d2-4127109365)" /><text x="124" y="164" fill="#676C7E" class="text-italic fill-N2" style="text-anchor:middle;font-size:16px">每条事实写成一张卡</text></g><g class="KOadkOaWmeWNoSAtJmd0OyDnoa7orqTpobUpWzBd"><path d="M 196.998993 307 L 196.998993 472" stroke="#0A0F25" fill="none" class="connection stroke-B1" style="stroke-width:2;" marker-end="url(#mk-d2-4127109365-3488378134)" mask="url(#d2-4127109365)" /><text x="197" y="396" fill="#676C7E" class="text-italic fill-N2" style="text-anchor:middle;font-size:16px">你看出处，删改加卡</text></g><g class="KOehruiupOmhtSAtJmd0OyDlh7rngrnlrZDnmoTliqnmiYspWzBd"><path d="M 280.915985 544 L 280.915985 709" stroke="#0A0F25" fill="none" class="connection stroke-B1" style="stroke-width:2;" marker-end="url(#mk-d2-4127109365-3488378134)" mask="url(#d2-4127109365)" /><text x="281" y="633" fill="#676C7E" class="text-italic fill-N2" style="text-anchor:middle;font-size:16px">每个助手拿一半卡</text></g><g class="KOWQjOihjOWKqOS9nCAtJmd0OyDlh7rngrnlrZDnmoTliqnmiYspWzBd"><path d="M 369.583008 544 L 369.583008 709" stroke="#0A0F25" fill="none" class="connection stroke-B1" style="stroke-width:2;" marker-end="url(#mk-d2-4127109365-3488378134)" mask="url(#d2-4127109365)" /><text x="370" y="633" fill="#676C7E" class="text-italic fill-N2" style="text-anchor:middle;font-size:16px">照搬、反着做或做他们做不了的</text></g><g class="KOWHuueCueWtkOeahOWKqeaJiyAtJmd0OyDmiqXlkYopWzBd"><path d="M 253.998993 781 L 253.998993 946" stroke="#0A0F25" fill="none" class="connection stroke-B1" style="stroke-width:2;" marker-end="url(#mk-d2-4127109365-3488378134)" mask="url(#d2-4127109365)" /><text x="253.5" y="870" fill="#676C7E" class="text-italic fill-N2" style="text-anchor:middle;font-size:16px">点子</text></g><g class="KOadkOaWmeWNoSAtJmd0OyDmiqXlkYopWzBd"><path d="M 50.5 307 L 50.5 900 S 50.5 910 60.5 910 L 195.666 910 S 205.666 910 205.666 920 L 205.666 946" stroke="#0A0F25" fill="none" class="connection stroke-B1" style="stroke-width:2;" marker-end="url(#mk-d2-4127109365-3488378134)" mask="url(#d2-4127109365)" /><text x="50.5" y="711" fill="#676C7E" class="text-italic fill-N2" style="text-anchor:middle;font-size:16px">附上出处</text></g><mask id="d2-4127109365" maskUnits="userSpaceOnUse" x="-4" y="-5" width="605" height="1038">
+<rect x="-4" y="-5" width="605" height="1038" fill="white"></rect>
+<rect x="35" y="148" width="178" height="21" fill="black"></rect>
+<rect x="108" y="380" width="178" height="21" fill="black"></rect>
+<rect x="202" y="617" width="158" height="21" fill="black"></rect>
+<rect x="233" y="617" width="274" height="21" fill="black"></rect>
+<rect x="232" y="854" width="43" height="21" fill="black"></rect>
+<rect x="10" y="695" width="81" height="21" fill="black"></rect>
+</mask></svg></svg>
+</figure>
+<p>这张图想让读者看懂：上网只发生在最左边查资料那一步；出点子的助手仍然不上网，要你拍的两件事都落在「同行动作」这种想法怎么用上。</p>
+<h2 id="1.-现在哪儿坏了、不改会怎样">1. 现在哪儿坏了、不改会怎样</h2>
+<p>技能现在没有「先查资料」这一步，材料好不好全看主代理切卡时的手感。昨晚 Ordo 那次头脑风暴里，主代理从一份外部调研切了 13 张卡，只有 1 张讲同行在做什么，技能组的点子因此很少参考别的公司（<sup class="regid" title="登记单元 U-DIAG-1（整类）">U-DIAG-1</sup>）。不改，下一次照样可能漏掉同行、漏掉反例；而且卡片现在没有地方写出处，你在确认页看不出哪条事实是从哪来的（<sup class="regid" title="登记单元 U-DIAG-2（整类）">U-DIAG-2</sup>）。</p>
+<h3 id="核心概念">核心概念</h3>
+<ul><li><strong>材料卡</strong>：一条短事实，每个出点子的助手随机拿一半。例：「2026-08：LTK 上线品牌端 agent」，以后旁边会多一个出处链接。</li><li><strong>思考方法</strong>：规定出点子的助手从哪里起步。例：已有的「类比迁移」是从别的行业搬做法；这次新增的「同行动作」是从同行业别的公司的具体动作起步。</li></ul>
+<h2 id="2.-要你拍的-2-件事">2. 要你拍的 2 件事</h2>
+<p>两件都已于 2026-12-01 按建议拍板，附在每件末尾。</p>
+<p><strong>一句话：</strong> 有同行类材料卡时，「同行动作」默认勾上（<sup class="regid" title="登记单元 U-DEC-1（整类）">U-DEC-1</sup>）。 选项：A 有同行类卡就默认勾上，确认页照常标出「不在已测设置内」 / B 永远不默认勾，由你在确认页自己勾。 建议：有同行类卡就默认勾上。 不表态默认：有同行类卡就默认勾上。 例子：取材查回 8 张同行卡，你打开确认页时「同行动作」已经勾着，旁边写着「未测量」；不想用就点掉。 裁决：有同行卡就默认勾上。</p>
+<p><strong>一句话：</strong> 没有同行卡时，「同行动作」允许助手凭自己知道的同行做法发散（<sup class="regid" title="登记单元 U-DEC-2（整类）">U-DEC-2</sup>）。 选项：A 允许凭记忆，但必须点名是哪家公司的哪个动作 / B 只认材料卡里的同行事实，没有就基本用不上这个方法。 建议：允许凭记忆，但必须点名是哪家公司的哪个动作。 不表态默认：允许凭记忆，但必须点名是哪家公司的哪个动作。 例子：卡片里没提 ShopMy，助手仍可以写「照搬 ShopMy 的高端品牌联盟做法」；它可能记错，但头脑风暴只产候选，不当事实用。 裁决：允许凭记忆，但必须点名公司和动作。</p>
+<h2 id="3.-撤不回来的与会变的">3. 撤不回来的与会变的</h2>
+<p>没有撤不回来的动作：改的是技能文件，回退一个提交即可。会变的有五处。</p>
+<ul><li>卡片可以带类别、出处链接和日期，坏链接（比如能在点击时执行脚本的那种）会被直接拒收（<sup class="regid" title="登记单元 U-BEH-1（整类）">U-BEH-1</sup>）。</li><li>出点子的助手看到的卡片和以前一字不差，出处不给它们看，日期写进卡片正文里（<sup class="regid" title="登记单元 U-BEH-2（整类）">U-BEH-2</sup>）。</li><li>确认页每张卡显示类别和出处，可以加卡；改过正文的卡标「已改」（<sup class="regid" title="登记单元 U-BEH-3（整类）">U-BEH-3</sup>）。</li><li>报告末尾多一个「材料卡」附录，列出每张卡的出处（<sup class="regid" title="登记单元 U-BEH-4（整类）">U-BEH-4</sup>）。</li><li>新增思考方法「同行动作」，并在技能说明里写进取材步骤（<sup class="regid" title="登记单元 U-BEH-5（整类）">U-BEH-5</sup>、<sup class="regid" title="登记单元 U-BEH-6（整类）">U-BEH-6</sup>、<sup class="regid" title="登记单元 U-BEH-7（整类）">U-BEH-7</sup>）。</li></ul>
+<p>守住不变的：出点子的助手仍然不能上网（<sup class="regid" title="登记单元 U-CTR-1（整类）">U-CTR-1</sup>）；老格式的材料卡跑出来和以前完全一样（<sup class="regid" title="登记单元 U-CTR-2（整类）">U-CTR-2</sup>）；方法文件格式照旧严格（<sup class="regid" title="登记单元 U-CTR-3（整类）">U-CTR-3</sup>）；默认勾选的四个已测方法不动（<sup class="regid" title="登记单元 U-CTR-4（整类）">U-CTR-4</sup>）；报告的计数校验不动（<sup class="regid" title="登记单元 U-CTR-5（整类）">U-CTR-5</sup>）。</p>
+<h2 id="4.-代价、新增依赖与运维负担">4. 代价、新增依赖与运维负担</h2>
+<p>没有新增依赖，只用 Python 自带的库和页面原有的写法（<sup class="regid" title="登记单元 U-DEP-1（整类）">U-DEP-1</sup>）。代价在用的时候：每次取材多派 4 个上网查资料的助手，比一次完整头脑风暴的约 40 个助手少一个数量级。比不做贵在哪：未评估。</p>
+<h2 id="5.-分几期、多久、每期拿到什么、怎么算做完">5. 分几期、多久、每期拿到什么、怎么算做完</h2>
+<p>一期做完。怎么算做完：</p>
+<ul><li>老格式材料跑出来的提示词与改动前逐字节相同（<sup class="regid" title="登记单元 U-ACC-1（整类）">U-ACC-1</sup>）。</li><li>带出处的卡片被接受，五种坏值各报一条指名的错误（<sup class="regid" title="登记单元 U-ACC-2（整类）">U-ACC-2</sup>）。</li><li>出点子的助手的提示词里搜不到出处（<sup class="regid" title="登记单元 U-ACC-3（整类）">U-ACC-3</sup>）。</li><li>确认页能看出处、能加卡、改正文后出处还在（<sup class="regid" title="登记单元 U-ACC-4（整类）">U-ACC-4</sup>）。</li><li>报告有材料卡附录，计数不变（<sup class="regid" title="登记单元 U-ACC-5（整类）">U-ACC-5</sup>）。</li><li>方法库从 18 个变 19 个，中英文名字齐全（<sup class="regid" title="登记单元 U-ACC-6（整类）">U-ACC-6</sup>）。</li><li>全部测试输出 OK（<sup class="regid" title="登记单元 U-ACC-7（整类）">U-ACC-7</sup>）。</li></ul>
+<h2 id="6.-最可能翻车的假设">6. 最可能翻车的假设</h2>
+<p>假设「仓库里的评测工具不依赖卡片只有两个字段」。处置：已验证——查过全仓，技能目录外只有一个评测脚本从提示词里取卡片编号，不受影响，开工后再用逐字节对比测试兜底（<sup class="regid" title="登记单元 U-SPK-1（整类）">U-SPK-1</sup>）。另一条接受风险：你在确认页改了卡片正文后，出处可能不再支持改后的说法；页面会标「已改」提醒你（<sup class="regid" title="登记单元 U-SPK-2（整类）">U-SPK-2</sup>）。</p>
+<h2 id="7.-已定死不用你看的">7. 已定死不用你看的</h2>
+<p>出点子的助手不开上网，原因是会更雷同、更贵、有注入风险、且已有测量失效（<sup class="regid" title="登记单元 U-NG-1（整类）">U-NG-1</sup>）。脚本自己不上网，查资料交给宿主的助手（<sup class="regid" title="登记单元 U-NG-2（整类）">U-NG-2</sup>）。</p>
+<h2 id="8.-没写进这一页的">8. 没写进这一页的</h2>
+<p><sup class="regid" title="登记单元 U-NG-3（整类）">U-NG-3</sup> 不改卡片怎么分给助手，也不改运行状态的版本号——去向：overview.md「边界」节。 <sup class="regid" title="登记单元 U-NG-4（整类）">U-NG-4</sup> 不重跑技能的效果测量，只在 README 标明未测量——去向：overview.md「边界」节。 除此之外全部登记单元均已在本页出现。</p>
+</article>
+<footer class="colophon">来源：approval.md</footer>
+</main>
+</div>
+<style>
+.mz-bar { display:flex; gap:6px; justify-content:flex-end; margin-bottom:6px; }
+.mz-bar button { border:1px solid var(--border); background:#f8fafc; color:var(--text); border-radius:6px; padding:2px 10px; font-size:0.8rem; cursor:pointer; }
+.mz-bar button:hover { background:#e8eefc; }
+.mz-viewport { overflow:hidden; position:relative; touch-action:none; background:#fff; }
+.mz-viewport svg { cursor:grab; user-select:none; display:block; } /* transform 自己居中；行内元素会再被 text-align 推一次 */
+</style>
+<script>
+document.querySelectorAll("figure.diagram-figure > svg").forEach(function (svg) {
+  var fig = svg.parentElement;
+  var natW = (svg.width.baseVal && svg.width.baseVal.value) || (svg.viewBox.baseVal && svg.viewBox.baseVal.width);
+  var natH = (svg.height.baseVal && svg.height.baseVal.value) || (svg.viewBox.baseVal && svg.viewBox.baseVal.height);
+  if (!natW || !natH) return;
+  var vp = document.createElement("div"); vp.className = "mz-viewport";
+  fig.insertBefore(vp, svg); vp.appendChild(svg);
+  var bar = document.createElement("div"); bar.className = "mz-bar";
+  bar.innerHTML = '<button data-z="out">－</button><button data-z="in">＋</button>'
+    + '<button data-z="fit">适应</button><button data-z="one">1:1</button>';
+  fig.insertBefore(bar, vp);
+  vp.style.height = Math.min(natH + 8, window.innerHeight * 0.72) + "px";
+  var s = 1, tx = 0, ty = 0;
+  svg.style.transformOrigin = "0 0";
+  function apply() { svg.style.transform = "translate(" + tx + "px," + ty + "px) scale(" + s + ")"; }
+  function fit() {
+    s = Math.min(1, vp.clientWidth / natW, vp.clientHeight / natH);
+    tx = (vp.clientWidth - natW * s) / 2; ty = (vp.clientHeight - natH * s) / 2; apply();
+  }
+  function one() { s = 1; tx = 0; ty = 0; apply(); }
+  function zoomAt(px, py, f) {
+    var ns = Math.min(8, Math.max(0.1, s * f));
+    tx = px - (px - tx) * (ns / s); ty = py - (py - ty) * (ns / s); s = ns; apply();
+  }
+  if (Math.min(vp.clientWidth / natW, vp.clientHeight / natH) >= 0.75) { fit(); } else { one(); }
+  bar.addEventListener("click", function (e) {
+    var z = e.target.dataset && e.target.dataset.z; if (!z) return;
+    if (z === "in") zoomAt(vp.clientWidth / 2, vp.clientHeight / 2, 1.3);
+    else if (z === "out") zoomAt(vp.clientWidth / 2, vp.clientHeight / 2, 0.77);
+    else if (z === "fit") fit(); else one();
+  });
+  vp.addEventListener("wheel", function (e) {
+    e.preventDefault();
+    var r = vp.getBoundingClientRect();
+    zoomAt(e.clientX - r.left, e.clientY - r.top, e.deltaY < 0 ? 1.15 : 0.87);
+  }, { passive: false });
+  var drag = null;
+  vp.addEventListener("pointerdown", function (e) {
+    drag = { x: e.clientX - tx, y: e.clientY - ty };
+    vp.setPointerCapture(e.pointerId); svg.style.cursor = "grabbing";
+  });
+  vp.addEventListener("pointermove", function (e) {
+    if (drag) { tx = e.clientX - drag.x; ty = e.clientY - drag.y; apply(); }
+  });
+  ["pointerup", "pointercancel"].forEach(function (ev) {
+    vp.addEventListener(ev, function () { drag = null; svg.style.cursor = "grab"; });
+  });
+  vp.addEventListener("dblclick", function () {
+    (s === 1 ? fit : one)();
+  });
+});
+</script>
+</body>
+</html>

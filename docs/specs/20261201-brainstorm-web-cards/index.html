@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>头脑风暴技能补「联网取材」· 评审包</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: oklch(97.4% 0.009 80); --surface: oklch(99.2% 0.005 80);
+  --text: oklch(23% 0.018 255); --muted: oklch(50% 0.014 255); --faint: oklch(68% 0.012 255);
+  --border: oklch(89% 0.012 80); --accent: oklch(56% 0.14 38); --accent-soft: oklch(93% 0.035 45);
+  --code-bg: oklch(24% 0.015 255); --code-fg: oklch(93% 0.008 80); --paper: oklch(99.2% 0.005 80);
+  --tip: oklch(50% 0.085 170); --warn: oklch(58% 0.12 70); --important: oklch(50% 0.1 300); --caution: oklch(52% 0.16 25);
+  --serif: "Songti SC", "Noto Serif SC", "Source Han Serif SC", "STSong", serif;
+  --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: oklch(19% 0.012 255); --surface: oklch(23% 0.014 255);
+    --text: oklch(93% 0.008 80); --muted: oklch(72% 0.012 255); --faint: oklch(55% 0.012 255);
+    --border: oklch(33% 0.014 255); --accent: oklch(72% 0.13 42); --accent-soft: oklch(31% 0.05 42);
+    --code-bg: oklch(15% 0.012 255);
+    --tip: oklch(74% 0.09 170); --warn: oklch(78% 0.11 75); --important: oklch(74% 0.09 300); --caution: oklch(72% 0.13 25);
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 16px; line-height: 1.75; -webkit-font-smoothing: antialiased; }
+main { max-width: 760px; margin: 0 auto; padding: clamp(32px, 7vw, 80px) 16px 64px; }
+.masthead { margin-bottom: 32px; }
+.kicker { margin: 0 0 8px; color: var(--accent); font-size: 13px; font-weight: 600; letter-spacing: 0.08em; }
+.masthead h1 { font-family: var(--serif); font-size: clamp(32px, 6vw, 48px); line-height: 1.15; margin: 0; font-weight: 700; }
+.doc { counter-reset: sec; }
+.doc > p.lede { font-size: 18px; color: var(--muted); margin: -16px 0 32px; }
+h1, h2, h3, h4, h5, h6 { font-family: var(--serif); line-height: 1.3; margin: 2em 0 0.6em; }
+.doc h1 { font-size: 32px; }
+.doc h2 { font-size: 24px; display: flex; align-items: baseline; gap: 12px; margin-top: 56px; padding-top: 24px; border-top: 1px solid var(--border); }
+.doc h2::before { counter-increment: sec; content: counter(sec, decimal-leading-zero); color: var(--accent); font-size: 14px; font-weight: 400; min-width: 1.6em; }
+.doc h3 { font-size: 20px; }
+.doc h4, .doc h5, .doc h6 { font-family: var(--sans); font-size: 16px; }
+p { margin: 0.8em 0; }
+strong { font-weight: 600; }
+a { color: var(--accent); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+ul, ol { padding-left: 1.4rem; }
+li { margin: 0.35em 0; }
+li::marker { color: var(--faint); }
+ol > li::marker { color: var(--accent); font-weight: 600; }
+code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 0.88em; background: var(--accent-soft); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--code-bg); color: var(--code-fg); padding: 16px; border-radius: 8px; font-size: 14px; line-height: 1.6; }
+pre code { background: none; padding: 0; color: inherit; }
+table { width: 100%; border-collapse: collapse; margin: 24px 0; font-size: 15px; }
+th, td { border-bottom: 1px solid var(--border); padding: 10px 12px 10px 0; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+th { font-weight: 600; color: var(--muted); font-size: 13px; letter-spacing: 0.04em; border-bottom: 2px solid var(--text); }
+td code, th code { overflow-wrap: anywhere; }
+blockquote { margin: 24px 0; padding: 4px 0 4px 20px; border-left: 3px solid var(--accent); color: var(--muted); }
+hr { border: 0; border-top: 1px solid var(--border); margin: 40px 0; }
+.colophon { margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--border); color: var(--faint); font-size: 13px; }
+.diagram-figure { margin: 24px 0; padding: 16px; background: var(--paper); border: 1px solid var(--border); border-radius: 8px; overflow-x: auto; text-align: center; color: oklch(23% 0.018 255); }
+.diagram-figure svg { height: auto; } /* 不设 max-width：宽图保持自然尺寸，figure 的 overflow-x 负责滚动 */
+table.state-transitions { margin-top: -0.4rem; font-size: 14px; }
+table.state-transitions caption { caption-side: top; text-align: left; color: var(--muted); font-size: 13px; padding: 0 0 6px; }
+table.state-transitions td.st-num { width: 2.2em; text-align: center; font-size: 1.1rem; color: var(--accent); }
+.image-figure { margin: 24px 0; padding: 12px; background: var(--paper); border: 1px solid var(--border); border-radius: 8px; text-align: center; }
+.image-figure img { max-width: 100%; height: auto; border-radius: 4px; }
+.image-figure figcaption { color: oklch(50% 0.014 255); font-size: 13px; margin-top: 8px; }
+blockquote.alert { --tone: var(--accent); color: var(--text); margin: 24px 0; padding: 14px 18px; border-left: 3px solid var(--tone); background: var(--surface); border-radius: 0 8px 8px 0; }
+blockquote.alert p { margin: 0.3em 0; }
+blockquote.alert .alert-label { margin: 0 0 4px; font-weight: 600; font-size: 13px; letter-spacing: 0.04em; color: var(--tone); }
+blockquote.alert-tip { --tone: var(--tip); }
+blockquote.alert-warning { --tone: var(--warn); }
+blockquote.alert-important { --tone: var(--important); }
+blockquote.alert-caution { --tone: var(--caution); }
+sup.regid { font-size: 0.66em; color: var(--faint); margin-left: 2px; white-space: nowrap; font-family: ui-monospace, monospace; }
+pre.wireframe { white-space: pre; overflow-x: auto; background: var(--surface); color: var(--text); border: 1px dashed var(--border); border-radius: 8px; padding: 14px 16px; line-height: 1.35; }
+pre.wireframe::before { content: "页面示意（线框）"; display: block; color: var(--muted); font-size: 12px; font-family: var(--sans); margin-bottom: 8px; }
+.layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 0 24px; max-width: 1080px; margin: 0 auto; }
+.layout main { margin: 0; min-width: 0; }
+.sidebar { position: sticky; top: 0; align-self: start; max-height: 100vh; overflow-y: auto; padding: 80px 0 32px 16px; font-size: 14px; }
+.back-link { display: inline-block; border: 1px solid var(--border); border-radius: 999px; padding: 4px 14px; margin-bottom: 16px; text-decoration: none; }
+.toc-title { color: var(--faint); font-size: 12px; letter-spacing: 0.06em; margin: 8px 0 4px; }
+ul.toc { list-style: none; padding-left: 0; margin: 0; }
+ul.toc li { margin: 2px 0; }
+ul.toc a { display: block; padding: 4px 8px; border-radius: 4px; color: var(--muted); text-decoration: none; overflow-wrap: anywhere; }
+ul.toc a:hover { background: var(--accent-soft); color: var(--accent); }
+h2[id], h3[id] { scroll-margin-top: 16px; }
+@media (max-width: 1000px) { .layout { display: block; } .sidebar { position: static; max-height: none; padding: 24px 16px 0; } }
+</style>
+</head>
+<body>
+<main>
+<header class="masthead">
+<h1>头脑风暴技能补「联网取材」· 评审包</h1>
+</header>
+<article class="doc">
+<p class="lede">推荐阅读顺序：先看审批页，再按需看机器版。</p>
+<table><thead><tr><th>文件</th><th>读者</th><th>一句话</th></tr></thead><tbody><tr><td><a href="./approval.html">审批页</a></td><td>你（审批）</td><td>要拍的 2 件事、会变什么、怎么算做完</td></tr><tr><td><a href="./overview.html">机器版 spec</a></td><td>实现代理</td><td>全部事实、契约、验收与改动范围</td></tr></tbody></table>
+</article>
+<footer class="colophon">来源：index.md</footer>
+</main>
+
+</body>
+</html>
