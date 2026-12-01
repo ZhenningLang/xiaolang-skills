@@ -709,5 +709,56 @@ class RemoteTest(unittest.TestCase):
         self.assertEqual(items[("remote", "origin/done")]["verdict"], "KEEP")
 
 
+class OnlyTest(unittest.TestCase):
+    """--only narrows plan to the named worktrees and branches; the verdict rules stay the same."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.r = Repo(self._tmp.name)
+        for name in ("a", "b"):
+            self.r.branch_with_change(name, f"{name}.txt", f"{name}\n")
+            git(self.r.path, "merge", "-q", "--ff-only", name)
+        self.r.push_main()
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_only_branch_name_lists_just_that_branch(self):
+        items = self.r.plan("--local-only", "--only", "a")
+        self.assertEqual(set(items), {("local", "a")})
+        self.assertEqual(items[("local", "a")]["verdict"], "SAFE")
+
+    def test_only_selects_worktree_by_path_or_by_its_branch(self):
+        wts = {}
+        for name in ("c", "d", "e"):
+            wts[name] = self.r.tmp / f"wt-{name}"
+            git(self.r.path, "worktree", "add", "-q", "-b", name, str(wts[name]), "main")
+        relative = os.path.relpath(wts["c"])  # a path relative to the current directory, as typed in a shell
+        items = self.r.plan("--local-only", "--only", relative, "--only", "d")
+        self.assertEqual(set(items), {("worktree", str(wts["c"])), ("worktree", str(wts["d"]))})
+
+    def test_only_branch_name_also_selects_its_remote_branch(self):
+        git(self.r.path, "push", "-q", "origin", "a", "b")
+        self.assertEqual(set(self.r.plan("--only", "a")), {("local", "a"), ("remote", "origin/a")})
+        self.assertEqual(set(self.r.plan("--only", "origin/b")), {("remote", "origin/b")})
+
+    def test_apply_rechecks_only_the_named_targets_and_deletes_them(self):
+        self.r.plan("--local-only", "--only", "a")
+        r = self.r.apply()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("re-checking with the plan file's options: min_idle_hours=0.0 include_others=False local_only=True only=a",
+                      r.stdout)
+        self.assertEqual(git(self.r.path, "branch", "--list", "a"), "")
+        self.assertNotEqual(git(self.r.path, "branch", "--list", "b"), "")
+        self.assertNotIn("became safe after plan", r.stdout, "re-check must not scan branches outside --only")
+
+    def test_only_target_that_matches_nothing_is_reported(self):
+        r = self.r.run("plan", "--min-idle-hours", "0", "--plan-file", str(self.r.tmp / "plan.json"),
+                       "--local-only", "--only", "a", "--only", "no-such-branch")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("--only matched nothing: no-such-branch", r.stdout)
+        self.assertNotIn("matched nothing: a", r.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

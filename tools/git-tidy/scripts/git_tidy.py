@@ -218,6 +218,11 @@ def open_pr_heads(repo):
     return {p["headRefName"] for p in json.loads(r.stdout or "[]")}, ""
 
 
+def in_scope(only, *keys):
+    """True when --only was not given, or one of keys (a path or branch name) is among the named targets."""
+    return not only or any(k and k in only for k in keys)
+
+
 def build_plan(args):
     repo = Path(out(args.repo, "rev-parse", "--show-toplevel"))
     common = Path(out(repo, "rev-parse", "--path-format=absolute", "--git-common-dir"))
@@ -238,6 +243,8 @@ def build_plan(args):
     salvage = disposable_patterns(list(getattr(args, "salvage", None) or []) + git(
         repo, "config", "--get-all", "git-tidy.salvage", check=False).stdout.split())
     items, wt_branches = [], set()
+    only = list(getattr(args, "only", None) or [])
+    only_keys = set(only) | {os.path.realpath(os.path.expanduser(v)) for v in only}
 
     for i, wt in enumerate(worktrees(repo)):
         path = wt["worktree"]
@@ -246,6 +253,8 @@ def build_plan(args):
             wt_branches.add(branch)
         if i == 0:
             continue  # never touch the main checkout
+        if not in_scope(only_keys, path, os.path.realpath(path), branch):
+            continue
         if wt.get("prunable") or not Path(path).exists():
             items.append(Item("prune", path, branch=branch, how="directory is gone; only the record in git is cleared"))
             continue
@@ -286,7 +295,7 @@ def build_plan(args):
 
     for line in out(repo, "for-each-ref", "refs/heads", "--format=%(refname:short) %(objectname)").splitlines():
         name, sha = line.rsplit(" ", 1)
-        if name in wt_branches or is_protected(name):
+        if name in wt_branches or is_protected(name) or not in_scope(only_keys, name):
             continue
         item = Item("local", name, sha=sha)
         items.append(item)
@@ -299,14 +308,16 @@ def build_plan(args):
             item.keep("unmerged", how)
 
     if not args.local_only:
-        prs, pr_err = open_pr_heads(repo)
+        prs, pr_err = None, ""
         base_branch = base.split("/", 1)[1]
         for line in out(repo, "for-each-ref", f"refs/remotes/{remote}",
                         "--format=%(refname:short) %(objectname) %(authoremail)").splitlines():
             name, sha, email = line.split(" ", 2)
             short = name.split("/", 1)[1] if "/" in name else name
-            if short in ("HEAD", base_branch) or name == remote or is_protected(short):
+            if short in ("HEAD", base_branch) or name == remote or is_protected(short) or not in_scope(only_keys, name, short):
                 continue
+            if not pr_err and prs is None:
+                prs, pr_err = open_pr_heads(repo)  # read once, and only when a remote branch is in scope
             item = Item("remote", name, sha=sha)
             items.append(item)
             if prs is None:
@@ -321,12 +332,18 @@ def build_plan(args):
             if not ok:
                 item.keep("unmerged", how)
 
+    seen = set()
+    for i in items:
+        seen |= {i.name, i.branch} | ({os.path.realpath(i.name)} if i.kind in ("worktree", "prune") else set()) \
+            | ({i.name.split("/", 1)[1]} if i.kind == "remote" else set())
+    unmatched = [v for v in only if v not in seen and os.path.realpath(os.path.expanduser(v)) not in seen]
     return {"repo": str(repo), "common_dir": str(common), "remote": remote, "base": base, "base_sha": base_sha,
+            "only_unmatched": unmatched,
             "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "options": {"min_idle_hours": args.min_idle_hours, "include_others": args.include_others,
                         "local_only": args.local_only, "base": base, "remote": remote,
                         "disposable": list(args.disposable or []),
-                        "salvage": list(getattr(args, "salvage", None) or [])},
+                        "salvage": list(getattr(args, "salvage", None) or []), "only": only},
             "items": [asdict(i) for i in items]}
 
 
@@ -339,6 +356,9 @@ def show(plan):
     keep = [i for i in items if i["verdict"] == "KEEP"]
     print(f"repo {plan['repo']}  trunk {plan['base']} @ {plan['base_sha'][:8]}")
     print(f"options {options_line(plan['options'])}")
+    if plan.get("only_unmatched"):
+        print("--only matched nothing: " + ", ".join(plan["only_unmatched"])
+              + " (main checkout, protected branches and a remote's trunk are never listed)")
     print(f"{len(safe)} safe to delete, {len(keep)} kept\n")
     for title, group in (("== Safe to delete ==", safe), ("== Kept ==", keep)):
         print(title)
@@ -407,7 +427,8 @@ def salvage_files(wt, sha, rels, main, dest_root):
 
 
 def options_line(opts):
-    return " ".join(f"{k}={opts.get(k)}" for k, _ in APPLY_CHECKED)
+    line = " ".join(f"{k}={opts.get(k)}" for k, _ in APPLY_CHECKED)
+    return line + (" only=" + ",".join(opts["only"]) if opts.get("only") else "")
 
 
 def apply(args):
@@ -577,6 +598,8 @@ def main():
                    help="extra ignored-file pattern to treat as disposable this run; for good, set git config git-tidy.disposable")
     p.add_argument("--salvage", action="append", metavar="GLOB",
                    help="extra ignored-file pattern to copy out before deletion this run; for good, set git config git-tidy.salvage")
+    p.add_argument("--only", action="append", metavar="PATH_OR_BRANCH",
+                   help="judge only this worktree path or branch name (repeatable); the verdict rules do not change")
     p.add_argument("--plan-file", help="default <git-common-dir>/git-tidy/plan-latest.json")
     a = sub.add_parser("apply")
     a.add_argument("--repo", default=".")
