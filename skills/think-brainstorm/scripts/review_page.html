@@ -81,6 +81,11 @@ details.orig pre { margin: 8px 0 0; padding: 12px 14px; background: var(--bg); b
 .tag.agent { color: var(--warn); border-color: color-mix(in oklch, var(--warn) 40%, var(--border)); }
 .sec-head .tag { margin-top: 0; }
 .id { flex: none; font: 12px var(--mono); color: var(--muted); margin-top: 5px; min-width: 28px; }
+.card-main { flex: 1; min-width: 0; }
+.card-main textarea { width: 100%; }
+.card-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.card-meta a { color: var(--accent); overflow-wrap: anywhere; min-width: 0; }
+.card-source { width: 100%; min-width: 0; background: var(--bg); border: 1px solid var(--border); border-radius: 7px; padding: 4px 8px; font-size: 13px; }
 .acts { flex: none; display: flex; gap: 6px; }
 .btn { background: var(--surface); border: 1px solid var(--border); border-radius: 7px; padding: 3px 10px; font-size: 13px; white-space: nowrap; }
 .btn:hover { border-color: var(--accent); color: var(--accent); }
@@ -145,7 +150,7 @@ aside { position: sticky; top: 76px; align-self: start; }
   .grid2, .opts { grid-template-columns: minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) { .flash { animation: none; } }
-body.ro .acts, body.ro #c-add, body.ro .mini, body.ro #go, body.ro .check { display: none; }
+body.ro .acts, body.ro #c-add, body.ro #k-add, body.ro .mini, body.ro #go, body.ro .check { display: none; }
 body.ro .opt:not(.on) { display: none; }
 body.ro .opt { cursor: default; }
 body.ro .seg2 button:not(.on) { display: none; }
@@ -182,6 +187,8 @@ const I18N = {
     c: "Hard constraints", cNone: "None", you: "Yours", agent: "Suggested", keep: "Keep", drop: "Drop",
     add: "Add a constraint", del: "Remove", k: "Material cards", kNone: "None", kAgent: "Written by the agent",
     kSeen: "I have read these cards", kHalf: n => n + " per agent",
+    kAdd: "Add a card", kSource: "Source link (optional)", kEdited: "Edited",
+    categories: {market: "Market and scale", peer: "Peer moves", prior: "Prior research", failure: "Failures", other: "Other"},
     m: "Thinking methods", mPicked: n => n + " picked", def: "default", mAll: "All", mDef: "Defaults",
     r: "Scale and models", profile: "Profile", full: "Full", economy: "Economy", ipa: "Ideas per agent",
     mGen: "Idea and rewrite agents", mGrp: "Grouping agents",
@@ -190,11 +197,12 @@ const I18N = {
     chars: n => n + " chars", undecided: n => n + " undecided", by: s => s === "agent" ? "agent" : "yours",
     dev: "Differs from the measured setup", clean: "Matches the measured setup",
     dQ: "Question rewritten by the agent", dNoC: "No hard constraints", dCards: "Cards written by the agent", dNoK: "No cards",
-    dEco: "Economy profile", dM: "Methods other than the four defaults", dIpa: n => n + " ideas per agent, not 10",
+    dEco: "Economy profile", dM: "Methods other than the four measured ones", dIpa: n => n + " ideas per agent, not 10",
     dModel: (r, m) => r + ": " + m, rGen: "Idea agents", rGrp: "Grouping",
     needQ: "Question", needC: "Suggested constraint", needK: "Cards not marked as read", needM: n => "Pick at least " + n + " methods",
     okMsg: "Confirmed. The agent starts the run now; you can close this page.",
     errMsg: "Could not reach the agent. Copy this and paste it into the chat:",
+    rejected: "Not confirmed. Update the setup and try again:",
     roTitle: "Brainstorm · run setup", roTag: "Confirmed"
   },
   zh: {
@@ -204,6 +212,8 @@ const I18N = {
     c: "硬约束", cNone: "无", you: "你写的", agent: "建议", keep: "保留", drop: "去掉",
     add: "添加一条约束", del: "删除", k: "材料卡片", kNone: "无", kAgent: "agent 整理",
     kSeen: "我读过这些卡片", kHalf: n => "每个子任务 " + n + " 张",
+    kAdd: "添加卡片", kSource: "出处链接（可选）", kEdited: "已改",
+    categories: {market: "市场与规模", peer: "同行动作", prior: "研究与先例", failure: "反例与失败", other: "其他"},
     m: "思考方法", mPicked: n => "已选 " + n, def: "默认", mAll: "全选", mDef: "恢复默认",
     r: "规模和模型", profile: "流程", full: "完整", economy: "经济", ipa: "每个子任务出几个点子",
     mGen: "出点子和重写", mGrp: "分组",
@@ -212,11 +222,12 @@ const I18N = {
     chars: n => n + " 字", undecided: n => n + " 条待定", by: s => s === "agent" ? "agent 整理" : "你提供",
     dev: "和测量设置不同", clean: "和测量设置一致",
     dQ: "问题由 agent 改写", dNoC: "没有硬约束", dCards: "卡片由 agent 整理", dNoK: "没有卡片",
-    dEco: "经济流程", dM: "思考方法不是默认的四种", dIpa: n => "每个子任务 " + n + " 个点子，测量时是 10",
+    dEco: "经济流程", dM: "思考方法不是已测的四种", dIpa: n => "每个子任务 " + n + " 个点子，测量时是 10",
     dModel: (r, m) => r + "用 " + m, rGen: "出点子", rGrp: "分组",
     needQ: "问题", needC: "建议的约束", needK: "卡片未标记已读", needM: n => "至少选 " + n + " 种方法",
     okMsg: "已确认。agent 正在开跑，可以关掉这个页面",
     errMsg: "连不上 agent。复制下面的内容，粘贴到对话里：",
+    rejected: "未能确认，请修改后重试：",
     roTitle: "头脑风暴 · 开跑设置", roTag: "已确认"
   }
 };
@@ -227,12 +238,15 @@ const MIN_METHODS = D.methods.min || 3;
 const S = {
   question: D.question || "",
   constraints: D.constraints.map(c => ({ text: c.text, source: c.source, state: c.source === "agent" && !D.readonly ? "pending" : "keep" })),
-  cards: D.cards.map(c => ({ id: c.id, text: c.text })),
+  cards: D.cards.map(c => ({ ...c })),
   seen: D.cards_source !== "agent" || !!D.readonly,
   methods: new Set(D.selected_methods || D.methods.items.filter(m => m.default).map(m => m.id)),
   profile: D.profile, ipa: D.ideas_per_agent,
   gen: D.models.generate, grp: D.models.group, sent: false
 };
+// Track object identity, not ids: a deleted draft id may be reused by a new card.
+const originalCards = new WeakMap(S.cards.map(c => [c, c.text]));
+const confirmedEdits = new Set(D.edited_card_ids || []);
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const modelName = id => (D.models.choices.find(m => m.id === id) || { label: id }).label;
@@ -254,7 +268,7 @@ function deviations() {
   if (!keptConstraints().length) out.push(L.dNoC);
   if (!S.cards.length) out.push(L.dNoK); else if (D.cards_source === "agent") out.push(L.dCards);
   if (S.profile === "economy") out.push(L.dEco);
-  const d = defaults();
+  const d = new Set(D.methods.items.filter(m => m.measured).map(m => m.id));
   if (S.methods.size !== d.size || [...S.methods].some(id => !d.has(id))) out.push(L.dM);
   if (S.ipa !== 10) out.push(L.dIpa(S.ipa));
   if (D.models.measured && S.gen !== D.models.measured) out.push(L.dModel(L.rGen, modelName(S.gen)));
@@ -302,14 +316,57 @@ function renderCards() {
   const n = S.cards.length;
   const meta = n ? `<span class="meta">${n} · ${esc(L.kHalf(Math.max(1, Math.floor(n / 2))))}</span>` + (agent ? `<span class="tag agent">${esc(L.kAgent)}</span>` : "") : "";
   let html = head("03", L.k, meta);
-  html += n ? S.cards.map((c, i) => `<div class="row"><span class="id">${esc(c.id)}</span><textarea rows="2" data-t="${i}" aria-label="${esc(c.id)}">${esc(c.text)}</textarea><span class="acts"><button type="button" class="btn" data-x="${i}">${esc(L.del)}</button></span></div>`).join("")
+  html += n ? S.cards.map(cardRow).join("")
             : `<div class="empty-note">${esc(L.kNone)}</div>`;
+  html += `<button type="button" class="ghost" id="k-add">+ ${esc(L.kAdd)}</button>`;
   if (agent && n) html += `<label class="check${S.seen ? "" : " pend"}" id="k-seen-wrap" tabindex="-1"><input type="checkbox" id="k-seen"${S.seen ? " checked" : ""}>${esc(L.kSeen)}</label>`;
   $("s-k").innerHTML = html;
   const sec = $("s-k");
-  sec.querySelectorAll("textarea").forEach(t => { fit(t); t.oninput = () => { S.cards[+t.dataset.t].text = t.value; fit(t); }; });
+  sec.querySelectorAll("textarea").forEach(t => { fit(t); t.oninput = () => {
+    S.cards[+t.dataset.t].text = t.value;
+    const mark = sec.querySelector(`[data-edited="${t.dataset.t}"]`);
+    if (mark) mark.hidden = !cardEdited(S.cards[+t.dataset.t]);
+    fit(t);
+  }; });
+  sec.querySelectorAll("[data-source]").forEach(t => t.oninput = () => {
+    const c = S.cards[+t.dataset.source];
+    if (t.value) c.source = t.value; else delete c.source;
+  });
   sec.querySelectorAll("[data-x]").forEach(b => b.onclick = () => { S.cards.splice(+b.dataset.x, 1); refresh("k"); });
   if ($("k-seen")) $("k-seen").onchange = e => { S.seen = e.target.checked; refresh("k"); };
+  $("k-add").onclick = () => {
+    S.cards.push({id: nextCardId(S.cards), text: ""});
+    refresh("k");
+    const all = sec.querySelectorAll("textarea"); all[all.length - 1].focus();
+  };
+}
+function nextCardId(cards) {
+  const used = new Set(cards.map(c => c.id));
+  // At most cards.length ids are occupied, so a gap exists within this bound.
+  for (let n = 1; n <= cards.length + 1; n++) {
+    const id = "u" + String(n).padStart(2, "0");
+    if (!used.has(id)) return id;
+  }
+}
+function cardEdited(c) {
+  return confirmedEdits.has(c.id) || (originalCards.has(c) && c.text !== originalCards.get(c));
+}
+function cardRow(c, i) {
+  let link = "";
+  if (c.source && /^https?:\/\//.test(c.source)) {
+    try {
+      const url = new URL(c.source);
+      link = `<a href="${esc(c.source)}" target="_blank" rel="noopener noreferrer">${esc(url.hostname)}</a>`;
+    } catch (e) {} // An unfinished new link stays editable; the server validates the submitted value.
+  }
+  const original = originalCards.has(c);
+  return `<div class="row"><span class="id">${esc(c.id)}</span><div class="card-main"><div class="card-meta">` +
+    (c.category ? `<span class="tag">${esc(L.categories[c.category] || c.category)}</span>` : "") + link +
+    (c.date ? `<span>${esc(c.date)}</span>` : "") +
+    (original ? `<span class="tag" data-edited="${i}"${cardEdited(c) ? "" : " hidden"}>${esc(L.kEdited)}</span>` : "") +
+    `</div><textarea rows="2" data-t="${i}" aria-label="${esc(c.id)}">${esc(c.text)}</textarea>` +
+    (!original && !D.readonly ? `<input class="card-source" type="url" data-source="${i}" aria-label="${esc(L.kSource)}" placeholder="${esc(L.kSource)}" value="${esc(c.source || "")}">` : "") +
+    `</div><span class="acts"><button type="button" class="btn" data-x="${i}">${esc(L.del)}</button></span></div>`;
 }
 function renderMethods() {
   const items = D.methods.items.map(m => {
@@ -409,8 +466,9 @@ function payload() {
   return {
     question: S.question.trim(),
     constraints: keptConstraints().map(c => ({ text: c.text.trim(), source: c.source })),
-    cards: S.cards.filter(c => c.text.trim()).map(c => ({ id: c.id, text: c.text.trim() })),
-    cards_source: D.cards_source, methods: D.methods.items.map(m => m.id).filter(id => S.methods.has(id)),
+    cards: S.cards.filter(c => c.text.trim()).map(c => ({ ...c, text: c.text.trim() })),
+    cards_source: D.cards_source || (S.cards.some(c => c.text.trim()) ? "user" : null),
+    methods: D.methods.items.map(m => m.id).filter(id => S.methods.has(id)),
     profile: S.profile, ideas_per_agent: S.ipa, models: { generate: S.gen, group: S.grp }, lang
   };
 }
@@ -420,9 +478,13 @@ async function confirmRun() {
   $("go").disabled = true; $("go").textContent = L.sending;
   try {
     const r = await fetch(D.confirm_url, { method: "POST", headers: { "Content-Type": "application/json", "X-Review-Token": D.token }, body });
-    if (!r.ok) throw new Error(await r.text());
-    S.sent = true;
-    $("result").className = "result ok"; $("result").textContent = L.okMsg;
+    if (!r.ok) {
+      $("result").className = "result err";
+      $("result").textContent = L.rejected + " " + await r.text();
+    } else {
+      S.sent = true;
+      $("result").className = "result ok"; $("result").textContent = L.okMsg;
+    }
   } catch (err) {
     $("result").className = "result err";
     $("result").innerHTML = esc(L.errMsg) + `<textarea readonly>${esc(body)}</textarea>`;

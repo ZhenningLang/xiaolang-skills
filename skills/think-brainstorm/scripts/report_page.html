@@ -99,6 +99,9 @@ table { border-collapse: collapse; font-size: 14px; margin: 8px 0 16px; }
 th, td { border-bottom: 1px solid var(--border); padding: 6px 14px 6px 0; text-align: left; }
 td.r, th.r { text-align: right; font-variant-numeric: tabular-nums; }
 .small { font-size: 13px; color: var(--muted); }
+.material { padding: 12px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.material p { white-space: pre-wrap; margin: 4px 0; }
+.material a { color: var(--accent); }
 
 @media (max-width: 900px) {
   .wrap { grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 16px 16px 64px; }
@@ -142,6 +145,8 @@ const I18N = {
     agent: n => "agent " + n, cards: "cards", rewrite: "rewrite",
     level: "Level", lIdeas: "Ideas", lNew: "New beyond baseline", lFail: "Failed agents", seed: "Seed", profile: "Profile",
     failures: "Dropped or partial outputs", unthemed: "Other",
+    materials: "Material cards", cardsAgent: "Cards written by the agent.",
+    categories: {market: "Market and scale", peer: "Peer moves", prior: "Prior research", failure: "Failures", other: "Other"},
     levels: { baseline: "Baseline", round1: "Round 1", round2: "Round 2", pressure1: "Pressure 1", pressure2: "Pressure 2", pressure3: "Pressure 3" },
     exportHead: "Starred mechanisms", question: "Question", constraints: "Hard constraints"
   },
@@ -153,6 +158,8 @@ const I18N = {
     agent: n => "子任务 " + n, cards: "卡片", rewrite: "重写",
     level: "阶段", lIdeas: "点子", lNew: "基线之外新增", lFail: "失败", seed: "随机种子", profile: "流程",
     failures: "丢弃或不完整的输出", unthemed: "其他",
+    materials: "材料卡", cardsAgent: "卡片由 agent 整理。",
+    categories: {market: "市场与规模", peer: "同行动作", prior: "研究与先例", failure: "反例与失败", other: "其他"},
     levels: { baseline: "基线", round1: "第一轮", round2: "第二轮", pressure1: "加压 1", pressure2: "加压 2", pressure3: "加压 3" },
     exportHead: "加星的机制", question: "问题", constraints: "硬约束"
   }
@@ -194,6 +201,16 @@ function card(m) {
     <div class="body hidden">${m.ideas.map(i => `<div class="idea"><h4>${esc(i.title)}</h4><p>${esc(i.text)}</p>
       <div class="src">${esc([lvl(i.level) + (i.returned ? " · " + L.rewrite : ""), i.method ? methodName(i.method) : "", L.agent(i.agent), i.cards_used && i.cards_used.length ? L.cards + " " + i.cards_used.join(", ") : ""].filter(Boolean).join(" · "))}</div></div>`).join("")}</div></article>`;
 }
+function materialCards() {
+  if (!R.cards || !R.cards.length) return "";
+  return `<details class="more" id="materials"><summary>${esc(L.materials)}<span class="c">${R.cards.length}</span></summary>` +
+    (R.cards_source === "agent" ? `<p class="small">${esc(L.cardsAgent)}</p>` : "") +
+    R.cards.map(c => `<div class="material"><b>${esc(c.id)}</b>` +
+      (c.category ? ` · ${esc(L.categories[c.category] || c.category)}` : "") +
+      `<p>${esc(c.text)}</p>` +
+      (c.source ? `<a href="${esc(c.source)}" target="_blank" rel="noopener noreferrer">${esc(c.source)}</a>` : "") +
+      (c.date ? ` <span class="small">${esc(c.date)}</span>` : "") + `</div>`).join("") + `</details>`;
+}
 function render() {
   const g = groups();
   const common = R.mechanisms.filter(m => m.in_baseline);
@@ -216,7 +233,7 @@ function render() {
     `<table><tr><th>${esc(L.level)}</th><th class="r">${esc(L.lIdeas)}</th><th class="r">${esc(L.lNew)}</th><th class="r">${esc(L.lFail)}</th></tr>` +
     R.summary.map(s => `<tr><td>${esc(lvl(s.level))}</td><td class="r">${s.ideas}</td><td class="r">${s.new_mechanisms_beyond_baseline}</td><td class="r">${s.failed_agents}</td></tr>`).join("") + `</table>` +
     `<div class="small">${esc(L.profile)}: ${esc(R.profile)} · ${esc(L.seed)}: ${esc(R.seed)}</div>` +
-    (R.failures.length ? `<h4>${esc(L.failures)}</h4><ul class="small">${R.failures.map(f => `<li>${esc(f.task)} · ${esc(f.reason)}</li>`).join("")}</ul>` : "") + `</details>`;
+    (R.failures.length ? `<h4>${esc(L.failures)}</h4><ul class="small">${R.failures.map(f => `<li>${esc(f.task)} · ${esc(f.reason)}</li>`).join("")}</ul>` : "") + `</details>` + materialCards();
   wire(); applyFilter(); renderBar();
   document.documentElement.lang = lang === "zh" ? "zh-CN" : lang;
 }

@@ -236,7 +236,7 @@ class RunTests(RunCase):
         self.assertEqual(len(headings), done["mechanisms"])
         body = report[report.index("## The baseline already had these"):]  # the contents list above has its own fold
         self.assertLess(body.index("<details>"), body.index("**Better README quick start**"))
-        self.assertEqual(report.count("<details>"), 2)
+        self.assertEqual(report.count("<details>"), 3)  # contents, baseline, material-card appendix
         self.assertIn("Round 1 · rewrite", report)
         self.assertIn("<sub>Pressure 3", report)
         self.assertIn("collided with the baseline", report)
@@ -360,7 +360,7 @@ class RunTests(RunCase):
         self.assertEqual(host.cli("next", "--dir", str(self.dir)), done)
 
     def test_card_errors_name_the_real_cause(self):
-        cases = {'{"id": "c01", "text": "x", "source": "y"}': "only the keys id and text",
+        cases = {'{"id": "c01", "text": "x", "source": "y"}': "source must be",
                  '{"id": "卡片", "text": "x"}': "id must be",
                  '{"id": "c01", "text": " "}': "text must not be empty",
                  '{"id": "c01", "text": "x"}\n{"id": "c01", "text": "y"}': "repeated id"}
