@@ -62,6 +62,7 @@ Python 3.9 及以上，git 2.38 及以上（需要 `git merge-tree --write-tree`
 ```bash
 git tidy plan --repo <仓库>     # 只读：清单和原因
 git tidy apply --repo <仓库>    # 删掉仍然可删的，写恢复记录
+git tidy plan --repo <仓库> --only <路径或分支>   # 只判点名的项，规则不变（可重复）
 ```
 
 不安装时，用 `python3 tools/git-tidy/scripts/git_tidy.py` 代替 `git tidy`。

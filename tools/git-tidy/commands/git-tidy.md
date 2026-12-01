@@ -36,7 +36,7 @@ Trunk is the remote branch `origin/HEAD` points to, not your local main. A branc
    git tidy plan --repo <repo>
    ```
 
-   Add `--local-only` when the user asked about local items only. The plan file goes to `<git-common-dir>/git-tidy/plan-latest.json` by default.
+   Add `--local-only` when the user asked about local items only. When the user names what to clean (a worktree path or a branch), add one `--only <path or branch>` per target: plan then judges only those, by the same rules, instead of every branch in the repository, and apply re-checks only those. A branch name also selects its worktree and its remote branch. The output names any `--only` target that matched nothing. The plan file goes to `<git-common-dir>/git-tidy/plan-latest.json` by default.
 
 2. Report the list to the user: how many items can go and how many stay, with the kept ones grouped by reason (not merged, has changes, in use by a session, has an open PR...). Leave the long per-item list in the command output; do not repeat it in your reply.
 
@@ -54,7 +54,7 @@ Trunk is the remote branch `origin/HEAD` points to, not your local main. A branc
    git tidy apply --repo <repo>
    ```
 
-   Apply fetches and judges again, and deletes only items that are still SAFE with an unchanged commit. Remote deletion uses a lease, so a branch that received a new push in the meantime is not deleted. Apply reuses the plan file's options (threshold, `--include-others`, `--local-only`). To change a threshold, run plan again with the flag, and do not run a plain plan afterwards, which would overwrite the plan file. Apply may take the same flags, only as a check: when they differ from the plan file it refuses and deletes nothing. The output ends with a `== Summary ==` section: what was deleted, why items were skipped or failed, what is left grouped by reason, and where the restore record is.
+   Apply fetches and judges again, and deletes only items that are still SAFE with an unchanged commit. Remote deletion uses a lease, so a branch that received a new push in the meantime is not deleted. Apply reuses the plan file's options (threshold, `--include-others`, `--local-only`, `--only`). To change a threshold, run plan again with the flag, and do not run a plain plan afterwards, which would overwrite the plan file. Apply may take the same flags, only as a check: when they differ from the plan file it refuses and deletes nothing. The output ends with a `== Summary ==` section: what was deleted, why items were skipped or failed, what is left grouped by reason, and where the restore record is.
 
 5. Check: run plan again and confirm the safe count dropped to zero or only new items appear.
 

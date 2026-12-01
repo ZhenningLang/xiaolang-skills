@@ -62,6 +62,7 @@ Install from the [repository root](../../README.md#install): `./install.sh git-t
 ```bash
 git tidy plan --repo <repo>     # read-only: the list and the reasons
 git tidy apply --repo <repo>    # delete what is still SAFE, write a restore record
+git tidy plan --repo <repo> --only <path or branch>   # judge only the named items, same rules (repeatable)
 ```
 
 Without installing it, run `python3 tools/git-tidy/scripts/git_tidy.py` in its place.
