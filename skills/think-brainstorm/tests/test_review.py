@@ -81,7 +81,7 @@ class DraftTests(ReviewCase):
         self.assertEqual(draft["cards_source"], "agent")
         self.assertEqual(len(draft["cards"]), len(bs.read_cards(FIXTURES / "cards.jsonl")))
         items = draft["methods"]["items"]
-        self.assertEqual(len(items), 18)
+        self.assertEqual(len(items), 19)
         self.assertEqual([m["id"] for m in items if m["default"]], DEFAULT_METHODS)
         self.assertEqual(items[0]["i18n"]["zh"]["name"], "类比迁移")
         self.assertEqual(draft["models"], {"choices": [{"id": "sonnet", "label": "Sonnet"}, {"id": "opus", "label": "Opus"}],

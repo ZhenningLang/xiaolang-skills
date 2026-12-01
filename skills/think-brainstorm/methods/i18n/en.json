@@ -52,5 +52,8 @@
  },
  "outsider": {
   "name": "Outsider"
+ },
+ "peer-moves": {
+  "name": "Peer moves"
  }
 }

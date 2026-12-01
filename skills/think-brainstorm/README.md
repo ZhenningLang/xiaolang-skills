@@ -1,4 +1,4 @@
-# brainstorm
+# brainstorm v1.1
 
 [中文](README.zh.md)
 
@@ -46,7 +46,7 @@ It only diverges. It never scores, ranks or deletes ideas; choosing is your job.
 
 ### Thinking methods
 
-Thinking methods are data, not code. The four defaults: borrow a practice from an unrelated field, reverse a premise, stand in the place of the person most affected, use resources that sit idle. A larger set of 18 is in [methods/library.jsonl](methods/library.jsonl) (`--methods library`); you can add a line there or pass your own file. The larger set has shown no gain so far (see part 4).
+Thinking methods are data, not code. The four measured defaults: borrow a practice from an unrelated field, reverse a premise, stand in the place of the person most affected, use resources that sit idle. The current set of 19 is in [methods/library.jsonl](methods/library.jsonl) (`--methods library`); you can add a line there or pass your own file. It includes **Peer moves**: start from a named company's move, then copy it here, reverse it, or do what that company cannot do here. With any peer-category card, this method is ticked too; otherwise only the measured four are ticked. The historical set of 18 showed no detectable gain (see part 4); the new method has not been measured.
 
 The method texts are in English. Every measurement before 2026-11-16 used Chinese texts with the same meaning. The English texts were measured once on the second question, and the counts came out lower than with the Chinese texts (see "Chinese method texts against English ones" in part 4); with one run on each side it is not known whether the language or plain run-to-run variation caused this. Sub-agents still answer in the language of the question.
 
@@ -56,9 +56,13 @@ The method texts are in English. Every measurement before 2026-11-16 used Chines
 - **Do not use it** to choose between known options, to fix a bug, or for a quick list of a few ideas.
 - **It is expensive.** The second counted run used 31 idea calls and 12 grouping calls, about 43 sub-agent calls. The script stops and asks before the most expensive part.
 
-Ask your agent to brainstorm a question. If you have notes or source material, hand them over: the agent cuts them into cards and each sub-agent gets a random half. Before anything runs, the agent opens a local review page. On it you edit the question the agent drafted, keep or drop the hard constraints it suggests (things no idea may break), read the cards, tick the thinking methods (the four measured ones are ticked by default), and pick the models. The page lists every way your choices differ from the measured setup. Nothing runs until you press start.
+Ask your agent to brainstorm a question. If you have notes or source material, hand them over: the agent cuts them into cards and each idea sub-agent gets a random half. When material is missing or clearly insufficient, research sub-agents gather facts about market and scale, peer moves, prior research or precedents, and failures. Each researched fact becomes one card with a source and date, and the date also appears in its body. Only these research sub-agents may browse; idea, rewrite, grouping and organising agents remain offline.
 
-At the end you get `report.html`: a link back to the setup you confirmed, then the mechanisms sorted into themes, each with a short title and a one-line summary, the full ideas one click away. Star the ones worth a closer look and export them. `report.md` holds the same content as text. Both pages are in English or Chinese.
+Before idea generation runs, the agent opens a local review page. On it you edit the question the agent drafted, keep or drop the hard constraints it suggests (things no idea may break), read and edit the cards with their category and source, add cards with optional links, tick the thinking methods, and pick the models. Edited cards keep their source and show an edited mark. The four measured methods are ticked by default, plus Peer moves when a peer card exists; that extra selection is still listed as a difference from the measured setup. Nothing generates ideas until you press start.
+
+**Not measured:** the research step, sourced-card handling, Peer moves and its conditional default. The experiments below describe the earlier setup, not evidence that these additions improve results. When Peer moves draws on the model's own knowledge rather than cards, company facts may be wrong or outdated.
+
+At the end you get `report.html`: a link back to the setup you confirmed, then the mechanisms sorted into themes, each with a short title and a one-line summary, the full ideas one click away. Star the ones worth a closer look and export them. `report.md` holds the same content as text. Both pages are in English or Chinese, and end with a folded material-card appendix, including sources and dates, when cards exist.
 
 Two profiles: **full** (default) runs every stage in the table above, and it is what the measurements below measured; **economy** stops after round 2, is cheaper, and was not measured on its own.
 

@@ -16,3 +16,4 @@
 {"id": "make-it-worse", "text": "First list ways to make this problem worse, as concrete as you can. Then reverse each one to get an idea."}
 {"id": "random-object", "text": "Pick any three concrete objects that have nothing to do with the question, such as a fishing net, a street lamp, a till receipt. Every idea must start from one property of one of them."}
 {"id": "outsider", "text": "Assume the problem is given in turn to people of other trades, such as an emergency doctor, a game designer, a freight dispatcher. Every idea uses a habitual move from one such person's daily work."}
+{"id": "peer-moves", "text": "First list concrete moves that other companies in this field or next to it have made: from the cards where they give any, otherwise from what you know, and name the company each time. Every idea must copy one such move into this situation, do its opposite, or do what those companies cannot do here; say which move it starts from."}

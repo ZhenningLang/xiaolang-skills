@@ -8,6 +8,7 @@ evaluated "full" configuration; see SKILL.md for the deliberate differences.
 
 import argparse
 import hashlib
+import html
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,7 @@ import re
 import secrets
 import sys
 import tempfile
+from urllib.parse import urlsplit
 
 STATE_VERSION = 1
 AGENTS = 3
@@ -26,7 +28,7 @@ GROUP_CHUNK = 40
 GROUP_ATTEMPTS = 2
 ORGANIZE_ATTEMPTS = 2
 LANGS = ("en", "zh")
-# The four default methods. library.jsonl holds the same four, word for word, and fourteen more.
+# The four measured methods. library.jsonl holds these word for word, and fifteen more.
 METHODS = {
     "analogy": "Find a practice from an unrelated field that has already solved a similar problem, and move it over to this one.",
     "reverse": "Take one premise that the question assumes to be true, reverse it, and see what becomes possible.",
@@ -118,7 +120,38 @@ def delivery(output_path):
 
 # ---------- materials ----------
 
-def read_cards(path):
+def validate_card(card, number, *, extra_keys):
+    """Validate a card (or a strictly two-key method); callers choose their error envelope."""
+    prefix = f"card {number}: "
+    if not isinstance(card, dict):
+        raise ValueError(prefix + "expected an object with id and text")
+    allowed = {"id", "text"} | ({"category", "source", "date"} if extra_keys else set())
+    unknown = set(card) - allowed
+    if unknown:
+        raise ValueError(prefix + "unexpected keys " + ", ".join(sorted(unknown)))
+    if not isinstance(card.get("id"), str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", card["id"]):
+        raise ValueError(prefix + "id must be 1 to 40 of the characters A-Z a-z 0-9 _ . -")
+    if not isinstance(card.get("text"), str) or not card["text"].strip():
+        raise ValueError(prefix + "text must not be empty")
+    for key in ("category", "source", "date"):
+        if key in card and not isinstance(card[key], str):
+            raise ValueError(prefix + key + " must be a string")
+    if "category" in card and card["category"] not in ("market", "peer", "prior", "failure", "other"):
+        raise ValueError(prefix + "category must be market, peer, prior, failure or other")
+    if "source" in card:
+        source = card["source"]
+        valid = source.startswith(("http://", "https://")) and len(source) <= 2000 and not re.search(r"\s", source)
+        try:
+            valid = valid and urlsplit(source).scheme in ("http", "https")
+        except ValueError:
+            valid = False
+        if not valid:
+            raise ValueError(prefix + "source must be an http(s) link of at most 2000 characters without whitespace")
+    if "date" in card and not re.fullmatch(r"[0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?)?", card["date"]):
+        raise ValueError(prefix + "date must be YYYY, YYYY-MM or YYYY-MM-DD")
+
+
+def read_cards(path, *, extra_keys=True):
     path = Path(path)
     raw = path.read_text(encoding="utf-8")
     if path.suffix == ".jsonl":
@@ -133,14 +166,12 @@ def read_cards(path):
         raise RunError("cards: expected a list")
     seen = set()
     for number, card in enumerate(cards, 1):
-        if not isinstance(card, dict) or set(card) != {"id", "text"}:
-            raise RunError(f"card {number}: expected an object with only the keys id and text")
-        if not isinstance(card["id"], str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", card["id"]):
-            raise RunError(f"card {number}: id must be 1 to 40 of the characters A-Z a-z 0-9 _ . -")
+        try:
+            validate_card(card, number, extra_keys=extra_keys)
+        except ValueError as exc:
+            raise RunError(str(exc)) from None
         if card["id"] in seen:
             raise RunError(f"card {number}: repeated id {card['id']}")
-        if not isinstance(card["text"], str) or not card["text"].strip():
-            raise RunError(f"card {number}: text must not be empty")
         seen.add(card["id"])
     return cards
 
@@ -148,7 +179,7 @@ def read_cards(path):
 def read_methods(source):
     """Methods use the card file formats. Each needs an id and one instruction that changes where an agent starts."""
     try:
-        methods = read_cards(source)
+        methods = read_cards(source, extra_keys=False)
     except RunError as exc:
         raise RunError(str(exc).replace("card", "method")) from None
     if len(methods) < AGENTS:
@@ -225,7 +256,8 @@ def generation_prompt(state, assignment, level, output_path, *, forbidden=None, 
              "Write every title and text in the same language as the original question.",
              "Original question (preserve its meaning):", wrap_data(state["question"]),
              "Hard constraints:", wrap_data(state["constraints"]), "Assigned cards:",
-             wrap_data([card for card in state["cards"] if card["id"] in assignment["cards"]])]
+             wrap_data([{"id": card["id"], "text": card["text"]} for card in state["cards"]
+                        if card["id"] in assignment["cards"]])]
     if originals is not None:
         parts.append("Three steps for each original: first propose one replacement title; then rewrite its mechanism to avoid "
                      "that original; finally expand the rewritten title into one complete idea.")
@@ -921,7 +953,7 @@ REPORT_TEXT = {
            "setup": "Run setup (question, hard constraints, cards, methods, models)",
            "counts": "**{beyond}** beyond the baseline · {total} mechanisms · {ideas} ideas. Nothing was scored or removed.",
            "html": "A page that is easier to read: `report.html` next to this file.",
-           "contents": "Contents", "common": "The baseline already had these", "other": "Other",
+           "contents": "Contents", "common": "The baseline already had these", "other": "Other", "materials": "Material cards",
            "show": "Show {n} mechanisms", "details": "Run details", "level": "Level", "ideas": "Ideas",
            "new": "New beyond baseline", "failed": "Failed agents", "seed": "Seed", "profile": "Profile",
            "failures": "Dropped or partial sub-agent outputs", "agent": "agent {n}", "cards": "cards", "rewrite": "rewrite",
@@ -933,7 +965,7 @@ REPORT_TEXT = {
            "setup": "开跑设置（问题、硬约束、卡片、方法、模型）",
            "counts": "基线之外 **{beyond}** 种 · 全部 {total} 种机制 · {ideas} 个点子。没有打分，也没有删除。",
            "html": "更好读的网页版：同一目录下的 `report.html`。",
-           "contents": "目录", "common": "基线已有的机制", "other": "其他",
+           "contents": "目录", "common": "基线已有的机制", "other": "其他", "materials": "材料卡",
            "show": "展开 {n} 种机制", "details": "运行详情", "level": "阶段", "ideas": "点子",
            "new": "基线之外新增", "failed": "失败", "seed": "随机种子", "profile": "流程",
            "failures": "丢弃或不完整的子任务输出", "agent": "子任务 {n}", "cards": "卡片", "rewrite": "重写",
@@ -1073,6 +1105,20 @@ def render_report(state):
         lines += [f"### {t['failures']}", ""]
         lines += [f"- `{row['task']}` {row['reason']}: {one_line(row['detail'])}" for row in state["failures"]]
         lines.append("")
+    if state["cards"]:
+        lines += [f"## {t['materials']}", "", "<details>", f"<summary>{t['materials']}</summary>", ""]
+        if state.get("cards_source") == "agent":
+            lines += [t["cards_by_agent"], ""]
+        for card in state["cards"]:
+            meta = " · ".join(card[key] for key in ("id", "category", "date") if key in card)
+            lines += [f"**{html.escape(meta)}**", ""]
+            # Quote every body line: card headings and lists must not count as mechanisms or ideas.
+            lines += ["> " + html.escape(line) for line in card["text"].splitlines()]
+            if "source" in card:
+                source = html.escape(card["source"], quote=True)
+                lines += ["", f'<a href="{source}" target="_blank" rel="noopener noreferrer">{source}</a>']
+            lines.append("")
+        lines += ["</details>", ""]
     return "\n".join(lines)
 
 
@@ -1102,7 +1148,8 @@ def report_data(run_dir, state):
             "counts": {"mechanisms": len(rows), "beyond": len(rows) - len(common), "ideas": len(state["ideas"])},
             "themes": [{"name": group["name"], "mechanisms": [row["mechanism_id"] for row in group["rows"]]}
                        for group in groups],
-            "mechanisms": mechanisms, "methods": method_names(),
+            "mechanisms": mechanisms, "methods": method_names(), "cards": state["cards"],
+            "cards_source": state.get("cards_source"),
             "summary": [row for row in state["summary"] if "ideas" in row], "failures": state["failures"],
             "seed": state["seed"], "profile": state["profile"]}
 

@@ -8,7 +8,6 @@ import hmac
 import http.server
 import json
 from pathlib import Path
-import re
 import secrets
 import sys
 import time
@@ -81,7 +80,9 @@ def build_draft(args):
     message = Path(args.message_file).read_text(encoding="utf-8") if args.message_file else ""
     cards = bs.read_cards(args.cards) if args.cards else []
     names = method_i18n()
-    items = [{"id": row["id"], "text": row["text"], "default": row["id"] in bs.METHODS,
+    has_peer = any(card.get("category") == "peer" for card in cards)
+    items = [{"id": row["id"], "text": row["text"], "measured": row["id"] in bs.METHODS,
+              "default": row["id"] in bs.METHODS or (row["id"] == "peer-moves" and has_peer),
               "i18n": names.get(row["id"], {})} for row in library()]
     constraints = ([{"text": text.strip(), "source": "user"} for text in args.constraint or [] if text.strip()]
                    + [{"text": text.strip(), "source": "agent"} for text in args.suggest_constraint or [] if text.strip()])
@@ -126,13 +127,13 @@ def validate_answer(draft, value):
     if not isinstance(cards, list):
         raise ValueError("cards: expected a list")
     seen = set()
-    for row in cards:
-        if (not isinstance(row, dict) or set(row) != {"id", "text"} or not isinstance(row["id"], str)
-                or not re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", row["id"]) or row["id"] in seen
-                or not isinstance(row["text"], str) or not row["text"].strip()):
-            raise ValueError("card: expected {id, text} with a unique id of A-Z a-z 0-9 _ . - and nonempty text")
+    for number, row in enumerate(cards, 1):
+        bs.validate_card(row, number, extra_keys=True)
+        if row["id"] in seen:
+            raise ValueError(f"card {number}: repeated id {row['id']}")
         seen.add(row["id"])
-    if value["cards_source"] != draft["cards_source"] and cards:
+    expected_source = draft["cards_source"] if draft["cards_source"] is not None else "user"
+    if value["cards_source"] != expected_source and cards:
         raise ValueError("cards_source: does not match the draft")
     known = [row["id"] for row in draft["methods"]["items"]]
     methods = value["methods"]
@@ -157,8 +158,12 @@ def validate_answer(draft, value):
 
 def confirmed_view(draft, answer):
     """The draft as the user confirmed it, for a read-only copy of the page that the report links to."""
+    original = {card["id"]: card["text"] for card in draft["cards"]}
     return dict(draft, readonly=True, question=answer["question"], constraints=answer["constraints"],
-                cards=answer["cards"], selected_methods=answer["methods"], profile=answer["profile"],
+                cards=answer["cards"], cards_source=answer["cards_source"],
+                edited_card_ids=[card["id"] for card in answer["cards"]
+                                 if card["id"] in original and card["text"] != original[card["id"]]],
+                selected_methods=answer["methods"], profile=answer["profile"],
                 ideas_per_agent=answer["ideas_per_agent"], lang=answer["lang"],
                 models=dict(draft["models"], generate=answer["models"]["generate"], group=answer["models"]["group"]))
 
