@@ -31,6 +31,7 @@ Each skill and tool has its own README in its folder: what it does, when to use 
 | `docs/figures/` | Figures of the skill READMEs, with the definitions they are rendered from |
 | `docs/history/` | Design notes from before v1, kept as a record. They do not describe the skills as shipped |
 | `install.sh`, `.claude-plugin/` | The two ways to install |
+| `tests/` | Tests of `install.sh`, run with `python3 -m unittest discover -s tests` |
 | `AGENTS.md` | Rules for agents that change this repository |
 
 ## Install
@@ -44,18 +45,29 @@ claude plugin install think-compare@xiaolang-skills
 claude plugin install git-tidy@xiaolang-skills   # the /git-tidy command; the git tidy program comes from install.sh below
 ```
 
-**kilo, opencode, kimi code, Grok Bot, or Claude Code without plugins**:
+**kilo, opencode, Kimi Code, Codex, OpenClaw, Grok, Kimi desktop, Antigravity, or Claude Code without plugins**:
 
 ```bash
 git clone https://github.com/ZhenningLang/xiaolang-skills.git
 cd xiaolang-skills
-./install.sh                    # all skills into ~/.agents/skills and ~/.claude/skills, tools into ~/.local/bin
+./install.sh                    # every target below that is on this machine, tools into ~/.local/bin
 ./install.sh --target agents    # only ~/.agents/skills
 ./install.sh git-tidy           # only the git tidy program
 ./install.sh --uninstall        # remove
 ```
 
-`install.sh` uses symlinks by default, so `git pull` updates the skills and tools in place. It never touches an existing file or folder it did not create. Put `~/.local/bin` on your `PATH` so that `git tidy` is found.
+`install.sh` uses symlinks by default, so `git pull` updates the skills and tools in place. It never touches an existing file or folder it did not create.
+
+Where each app reads skills, and what `install.sh` does there:
+
+| App | Where it reads skills | What `install.sh` does |
+|:---|:---|:---|
+| kilo, opencode, Kimi Code, Codex, OpenClaw, Antigravity, Grok Bot | `~/.agents/skills` | Symlinks (`--target agents`) |
+| Claude Code, Grok Build | `~/.claude/skills` | Symlinks (`--target claude`) |
+| Kimi desktop, Kimi Work mode | its own folder under `~/Library/Application Support/kimi-desktop/` | Copies, since Kimi turns symlinks there into copies at start-up; run `./install.sh` again after `git pull` (`--target kimi-work`) |
+| Kimi desktop, Claw mode | folders listed in `~/.kimi_openclaw/openclaw.json` | Adds this repository's `skills/` to `skills.load.extraDirs`; restart Kimi (`--target kimi-claw`) |
+
+Put `~/.local/bin` on your `PATH` so that `git tidy` is found.
 
 **git-tidy is now a tool, not a skill.** Agents no longer start it on their own: run `git tidy plan` / `git tidy apply`, or `/git-tidy` to have an agent run it and report. If you installed the git-tidy skill with `install.sh`, remove the old links (`rm ~/.agents/skills/git-tidy ~/.claude/skills/git-tidy`, only if they point into this repository) and run `./install.sh git-tidy`.
 

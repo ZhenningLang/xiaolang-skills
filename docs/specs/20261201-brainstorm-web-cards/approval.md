@@ -2,7 +2,7 @@ Audience:   P1 审批 owner
 Scope:      头脑风暴技能补「联网取材」与「同行动作」方法的审批页——要拍的 2 件事、会变什么、怎么算做完 / Non-scope: 实现细节（见 overview.md）
 State:      approved
 Genre:      G-APPROVAL
-Code-Root:  /Users/zhenninglang/Projects/xiaolang-skills-web-cards
+Code-Root:  . (repository root)
 Prefixes:   U-DEC, U-BEH, U-CTR, U-ACC, U-NG, U-SPK, U-DIAG, U-DEP
 
 # 头脑风暴技能补「联网取材」· 审批页

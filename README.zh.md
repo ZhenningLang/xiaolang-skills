@@ -31,6 +31,7 @@
 | `docs/figures/` | 技能说明页的配图，以及渲染它们用的图定义 |
 | `docs/history/` | v1 之前的设计稿，只为留痕。它们不代表发布的技能 |
 | `install.sh`、`.claude-plugin/` | 两种安装方式 |
+| `tests/` | `install.sh` 的测试，用 `python3 -m unittest discover -s tests` 运行 |
 | `AGENTS.md` | 给修改本仓库的 agent 的规则 |
 
 ## 安装
@@ -44,18 +45,29 @@ claude plugin install think-compare@xiaolang-skills
 claude plugin install git-tidy@xiaolang-skills   # /git-tidy 命令；git tidy 程序本身用下面的 install.sh 装
 ```
 
-**kilo、opencode、kimi code、Grok Bot，以及不想用插件的 Claude Code**：
+**kilo、opencode、Kimi Code、Codex、OpenClaw、Grok、Kimi 桌面、Antigravity，以及不想用插件的 Claude Code**：
 
 ```bash
 git clone https://github.com/ZhenningLang/xiaolang-skills.git
 cd xiaolang-skills
-./install.sh                    # 全部技能装到 ~/.agents/skills 和 ~/.claude/skills，工具装到 ~/.local/bin
+./install.sh                    # 本机有的下列目标全装，工具装到 ~/.local/bin
 ./install.sh --target agents    # 只装到 ~/.agents/skills
 ./install.sh git-tidy           # 只装 git tidy 程序
 ./install.sh --uninstall        # 卸载
 ```
 
-`install.sh` 默认用软链，`git pull` 之后自动生效。已经存在、且不是它装的同名文件或目录，它不会碰。把 `~/.local/bin` 加进 `PATH`，`git tidy` 才找得到。
+`install.sh` 默认用软链，`git pull` 之后自动生效。已经存在、且不是它装的同名文件或目录，它不会碰。
+
+各应用从哪里读技能，`install.sh` 在那里做什么：
+
+| 应用 | 读技能的位置 | `install.sh` 做什么 |
+|:---|:---|:---|
+| kilo、opencode、Kimi Code、Codex、OpenClaw、Antigravity、Grok Bot | `~/.agents/skills` | 放软链（`--target agents`） |
+| Claude Code、Grok Build | `~/.claude/skills` | 放软链（`--target claude`） |
+| Kimi 桌面的 Kimi Work 模式 | `~/Library/Application Support/kimi-desktop/` 下它自己的目录 | 放拷贝，因为 Kimi 启动时会把那里的软链换成拷贝；`git pull` 后要再跑一次 `./install.sh`（`--target kimi-work`） |
+| Kimi 桌面的 Claw 模式 | `~/.kimi_openclaw/openclaw.json` 里登记的目录 | 把本仓库的 `skills/` 加进 `skills.load.extraDirs`，然后重启 Kimi（`--target kimi-claw`） |
+
+把 `~/.local/bin` 加进 `PATH`，`git tidy` 才找得到。
 
 **git-tidy 从技能改成了工具。** agent 不会再自己启动它：自己运行 `git tidy plan` / `git tidy apply`，或者用 `/git-tidy` 让 agent 代跑并汇报。用 `install.sh` 装过 git-tidy 技能的，删掉旧链接（`rm ~/.agents/skills/git-tidy ~/.claude/skills/git-tidy`，只在它们指向本仓库时删），再跑 `./install.sh git-tidy`。
 
