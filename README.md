@@ -67,7 +67,7 @@ Where each app reads skills, and what `install.sh` does there:
 | Kimi desktop, Kimi Work mode | its own folder under `~/Library/Application Support/kimi-desktop/` | Copies, since Kimi turns symlinks there into copies at start-up; run `./install.sh` again after `git pull` (`--target kimi-work`) |
 | Kimi desktop, Claw mode | folders listed in `~/.kimi_openclaw/openclaw.json` | Adds this repository's `skills/` to `skills.load.extraDirs`; restart Kimi (`--target kimi-claw`) |
 
-Put `~/.local/bin` on your `PATH` so that `git tidy` is found.
+A skills folder that is itself a symlink, for example one linked to another skills repository, is skipped with a message, so nothing is written into that repository. Put `~/.local/bin` on your `PATH` so that `git tidy` is found.
 
 **git-tidy is now a tool, not a skill.** Agents no longer start it on their own: run `git tidy plan` / `git tidy apply`, or `/git-tidy` to have an agent run it and report. If you installed the git-tidy skill with `install.sh`, remove the old links (`rm ~/.agents/skills/git-tidy ~/.claude/skills/git-tidy`, only if they point into this repository) and run `./install.sh git-tidy`.
 
