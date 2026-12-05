@@ -53,7 +53,16 @@ status=0
 dests=()       # folders that receive one entry per skill
 dest_modes=()  # link or copy, one per folder in dests
 
-add_dest() { dests+=("$1"); dest_modes+=("$2"); }
+# add_dest <folder> <mode>. A folder that is itself a symlink usually points into another
+# repository (a whole skills folder linked to a dotfiles checkout); writing through it would put
+# entries into that repository, so it is skipped.
+add_dest() {
+  if [[ -L "$1" ]]; then
+    echo "skip $1: it is a symlink to $(readlink "$1"); make it a real folder to install here" >&2
+    status=1; return 0
+  fi
+  dests+=("$1"); dest_modes+=("$2")
+}
 
 # want_host <target> <found>: add a desktop host's folder only if the host is installed.
 # Naming the target when the host is missing is an error; with --target all it is skipped.

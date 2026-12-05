@@ -113,6 +113,18 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(config.read_text(), text)
 
+    def test_a_skills_folder_that_is_a_symlink_is_not_written_through(self):
+        # e.g. ~/.agents/skills linked as a whole to another skills repository
+        other_repo = self.tmp / "other-repo-skills"
+        other_repo.mkdir()
+        (self.home / ".agents").mkdir()
+        (self.home / ".agents/skills").symlink_to(other_repo)
+        result = self.run_install("--target", "agents")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("is a symlink", result.stderr)
+        self.assertEqual(list(other_repo.iterdir()), [])
+        self.assertTrue((self.home / ".agents/skills").is_symlink())
+
     def test_missing_kimi_fails_only_when_named(self):
         named = self.run_install("--target", "kimi-work")
         self.assertEqual(named.returncode, 1)

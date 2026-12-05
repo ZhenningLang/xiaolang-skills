@@ -67,7 +67,7 @@ cd xiaolang-skills
 | Kimi 桌面的 Kimi Work 模式 | `~/Library/Application Support/kimi-desktop/` 下它自己的目录 | 放拷贝，因为 Kimi 启动时会把那里的软链换成拷贝；`git pull` 后要再跑一次 `./install.sh`（`--target kimi-work`） |
 | Kimi 桌面的 Claw 模式 | `~/.kimi_openclaw/openclaw.json` 里登记的目录 | 把本仓库的 `skills/` 加进 `skills.load.extraDirs`，然后重启 Kimi（`--target kimi-claw`） |
 
-把 `~/.local/bin` 加进 `PATH`，`git tidy` 才找得到。
+技能目录本身是软链的（比如整个链到另一个技能仓库），会跳过并提示，不会往那个仓库里写东西。把 `~/.local/bin` 加进 `PATH`，`git tidy` 才找得到。
 
 **git-tidy 从技能改成了工具。** agent 不会再自己启动它：自己运行 `git tidy plan` / `git tidy apply`，或者用 `/git-tidy` 让 agent 代跑并汇报。用 `install.sh` 装过 git-tidy 技能的，删掉旧链接（`rm ~/.agents/skills/git-tidy ~/.claude/skills/git-tidy`，只在它们指向本仓库时删），再跑 `./install.sh git-tidy`。
 
