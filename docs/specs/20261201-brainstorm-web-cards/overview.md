@@ -2,7 +2,7 @@ Audience:   P3 实现 agent
 Scope:      think-brainstorm 补「联网取材」：取材步骤、卡片可选出处字段、确认页与报告显示出处、新思考方法「同行动作」 / Non-scope: 让出点子的子代理联网、改变已测流程的提示词与分配
 State:      approved
 Genre:      G-SPEC
-Code-Root:  /Users/zhenninglang/Projects/xiaolang-skills-web-cards
+Code-Root:  . (repository root)
 Prefixes:   U-DEC, U-BEH, U-CTR, U-ACC, U-NG, U-SPK, U-DIAG, U-DEP
 
 # brainstorm-web-cards · G-SPEC 机器版 spec
