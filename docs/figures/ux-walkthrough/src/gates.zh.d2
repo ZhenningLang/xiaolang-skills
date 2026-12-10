@@ -1,0 +1,17 @@
+# fig: {"content":"flow","style":"d2-neutral","surface":"repo-doc","candidates":["d2-neutral","d2-sketch","im-marker"],"why":"Chinese 5-gates diagram for ux-walkthrough README"}
+direction: down
+
+g1: "关卡 1：拆两批全新子 agent + 仓库外运行目录\n拍 A 无网址无网络，脚本机检零剧透后锁死剧本 SHA-256；\n拍 B 换全新子 agent 在被测仓库外运行，全程绝不读源码。" { class: changed }
+
+g2: "关卡 2：只读防误改双防线 + 多角色防污染\n允许点开弹窗看默认值，严禁点最终提交/增删改（一律 Cancel/Esc）；\n支持处加路由拦截并做跑后 POST 审计，共享账号自动改串行重置。" { class: removed }
+
+g3: "关卡 3：全屏原图 + intent/observe 令牌账本 + 独立看图抽检\n每步先用 stdin JSON 锁具体期待领令牌，操作后交原图记 4 项摩擦；\n第 3 步独立核查员逐帧核对截图，推翻走查员低估摩擦的伪顺畅记录。" { class: core }
+
+g4: "关卡 4：摩擦累加不断网，确定性定三档结局\n不中途杀进程以免漏检后半程页面（仅死胡同或达步数上限停步）；\n脚本按摩擦数判：0 摩擦轻松保留 / >=1 摩擦费劲绕路 / 死胡同阻塞。" { class: changed }
+
+g5: "关卡 5：双轨证据锚点 + 结构化减法校验\n支持绑交互 step_id 或静态 screen_id；禁把加说明/加 tooltip 当独立修法；\n首屏提拔高权重项必填挤掉谁；带图退修 1 次仍不过标 [Unvalidated]。" { class: decision }
+
+g1 -> g2: "隔离预期与源码" { class: hero }
+g2 -> g3: "保护现网与账号" { class: hero }
+g3 -> g4: "原图留证验账" { class: hero }
+g4 -> g5: "完整走完交卷" { class: hero }

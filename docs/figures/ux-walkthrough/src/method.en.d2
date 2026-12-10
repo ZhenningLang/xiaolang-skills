@@ -1,0 +1,48 @@
+# fig: {"content":"flow","style":"d2-neutral","surface":"repo-doc","candidates":["d2-neutral","d2-sketch","im-marker"],"why":"English method diagram for ux-walkthrough README"}
+direction: down
+
+inp: "Input: live URL (or screenshot pack) + user goal\n(Task-oriented web apps, forms, admin consoles, dashboards)" { class: box }
+
+setup: "1. Black-box setup & sign-off (text table default or local page; zero code read)\nLock sample mode (multi or single), team-locked business rules,\nrole profile slots (serial reset if shared backend), and mutation boundaries" { class: decision }
+
+blind: "2A. Beat A: Blind mental script (fresh sub-agent, zero URL, zero network)\nFrom role + goal alone, lock mental_script.json with SHA-256:\nexpected starting move, step handoffs, and 1 self-rescue habit" { class: changed }
+
+sim: "2B. Beat B: Live walkthrough (brand-new fresh sub-agent, full 1440x900 PNGs)" {
+  class: lane
+
+  m1: "1) First screen: look at the main body and try linking to the mental script" { class: box }
+  b_ok: "Linked in 3s without fine print" { class: new }
+  b_re: "Not linked: log 1 friction (novel self-evident layouts exempt)\nTreat the current main body as the new starting point" { class: changed }
+
+  loop: "2) Semantic-step token loop (1 step = 1 sub-goal, up to 18 steps)\nintent (lock expectation + token) -> act + full PNG -> observe (4 friction checks)\nCheck: outcome matched? next control at hand? crutch needed? return path tested?\n(Accumulate friction instead of killing the browser mid-flow)" { class: core }
+
+  rescue: "3) Mismatch or unexpected state (empty / disabled / error)\nCheck on-screen guidance + at most 1 place predicted by self-rescue habit\n(Resume if rescued; stop cleanly if dead-end or mutation boundary)" { class: changed }
+
+  out_ok: "0 friction: Effortless\n(Preserve as good design)" { class: new }
+  out_bad: ">=1 friction: Struggled / Dead-end: Blocked\n(Together with 0-click static screens)" { class: removed }
+
+  m1 -> b_ok: "Matches"
+  m1 -> b_re: "Mismatch"
+  b_ok -> loop: "Start directly"
+  b_re -> loop: "Start from here"
+  loop -> loop: "Next action at hand"
+  loop -> out_ok: "0 friction end-to-end"
+  loop -> rescue: "Mismatch / unexpected"
+  rescue -> loop: "Rescued"
+  rescue -> out_bad: "Dead-end"
+  loop -> out_bad: "Finished with friction"
+}
+
+audit: "3. Independent screenshot auditor (dual anchors: step_id or static screen_id)\nInspect PNGs to catch softened self-reports; list preserved good designs;\napply 6-step ladder: Delete -> Combine -> Hide -> Displace -> Rearrange -> Rename" { class: box }
+
+gate: "Structured Gate 5 check\nForbids standalone explanation/tooltip patches; requires demotion target\nwhen promoting into a crowded primary viewport; 1 context-aware retry then [Unvalidated]" { class: changed }
+
+report: "4-5. Isomorphic report.md (SSOT) + report.html\n0-100% DPR-safe pins + Before/After Attention Card (<=3 focal points)\n+ disposition table -> export decisions.md" { class: new }
+
+inp -> setup { class: hero }
+setup -> blind: "Blind prior script" { class: hero }
+blind -> sim: "Unlock URL after SHA-256 lock" { class: hero }
+sim -> audit: "Trace, PNGs and static screens" { class: hero }
+audit -> gate: "Validate JSON"
+gate -> audit: "Retry once with PNGs"
+audit -> report: "Pass (or tagged reserve)" { class: hero }

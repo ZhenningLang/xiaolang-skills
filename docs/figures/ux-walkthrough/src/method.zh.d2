@@ -1,0 +1,48 @@
+# fig: {"content":"flow","style":"d2-neutral","surface":"repo-doc","candidates":["d2-neutral","d2-sketch","im-marker"],"why":"Chinese method diagram for ux-walkthrough README"}
+direction: down
+
+inp: "输入：活页面网址（或截图包）+ 用户任务目标\n（适用：任务型 Web 应用、表单配置、后台管理与监控看板）" { class: box }
+
+setup: "1. 黑盒定靶与跑前确认（默认纯文本 4 行表，可选本地网页；绝不读源码）\n锁定：样本模式（多样本或单样本页）· 已定业务规则\n角色与账号槽位（共享测试后端自动改串行重置）· 只读操作边界" { class: decision }
+
+blind: "2A. 拍 A：盲写先验心智剧本（全新无网络子 agent · 零网址防剧透）\n只凭角色身份与目标写死 mental_script.json 并锁 SHA-256：\n预期首屏起点 · 每步接力预期 · 遇意外首选 1 处自救习惯" { class: changed }
+
+sim: "2B. 拍 B：真人体验走查（另派全新子 agent · 1440x900 全屏原图）" {
+  class: lane
+
+  m1: "① 首屏先看页面主体，尝试与心智剧本建联" { class: box }
+  b_ok: "无小字 3 秒认出起点" { class: new }
+  b_re: "没连上：记 1 次首屏摩擦（新范式若 3 秒自明可免扣）\n把当前主体当新出发点继续推进" { class: changed }
+
+  loop: "② 语义步令牌循环（1 步 = 1 个语义子目标，上限 18 步）\n先调 intent 锁期待领令牌 -> 操作并截全屏图 -> 调 observe 记 4 项摩擦\n检查：结果一致吗？下一步在手边吗？靠小字/黑话了吗？测了返回路径吗？\n（全程累计摩擦不断网，避免漏检后半程页面）" { class: core }
+
+  rescue: "③ 结果不符或遇意外态（空态 / 置灰 / 报错）：心智自救\n只看当前屏线索 + 按自救习惯查 1 处常规位置\n（接上回主线；死胡同或撞操作红线则停步记阻塞）" { class: changed }
+
+  out_ok: "0 摩擦轻松解决\n（显式列为好设计保留）" { class: new }
+  out_bad: "费劲绕路（>=1 摩擦）/ 死胡同阻塞\n（连同 0 点击静态画面一并交第 3 步）" { class: removed }
+
+  m1 -> b_ok: "一眼对上"
+  m1 -> b_re: "对不上"
+  b_ok -> loop: "直接开始"
+  b_re -> loop: "从当前主体探索"
+  loop -> loop: "下一步在手边继续"
+  loop -> out_ok: "全程 0 摩擦达成"
+  loop -> rescue: "不符 / 遇意外态"
+  rescue -> loop: "自救接回主线"
+  rescue -> out_bad: "无法自救停步"
+  loop -> out_bad: "走通但有摩擦"
+}
+
+audit: "3. 独立核查与减法方案（双锚点：交互步 step_id 或静态画面 screen_id）\n看原图抽检抓伪顺畅 · 显式保护好设计 · 诚实标黑盒假设\n按六步减法出改法：删噪音 -> 合碎片 -> 藏低频 -> 移给系统 -> 挪手边 -> 换词防呆" { class: box }
+
+gate: "结构化把关（Gate 5）\n禁把加说明/加 tooltip 当独立修法；首屏提拔高权重项必填挤掉谁\n校验不过带现场截图退修 1 次，再不过标 [Unvalidated] 留给用户拍板" { class: changed }
+
+report: "4-5. 同构报告 report.md (SSOT) + report.html\n0-100% 归一化叠标原图 + 改后注意力卡（<=3 落点 + 减法去向表）-> 导出 decisions.md" { class: new }
+
+inp -> setup { class: hero }
+setup -> blind: "各角色盲写预期" { class: hero }
+blind -> sim: "锁哈希后解锁 URL" { class: hero }
+sim -> audit: "汇入轨迹、原图与静态画面" { class: hero }
+audit -> gate: "结构化校验"
+gate -> audit: "带截图退修 1 次"
+audit -> report: "过关或带标保留" { class: hero }

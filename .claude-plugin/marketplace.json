@@ -26,6 +26,15 @@
       ]
     },
     {
+      "name": "ux-walkthrough",
+      "description": "Black-box cognitive walkthrough for task-oriented web interfaces: blind mental scripts, full-viewport token ledger, independent screenshot audit, and a 6-step product subtraction ladder (v1; protocol and offline tests shipped, evals pending).",
+      "source": "./",
+      "strict": false,
+      "skills": [
+        "./skills/ux-walkthrough"
+      ]
+    },
+    {
       "name": "git-tidy",
       "description": "The /git-tidy command: clean up finished worktrees and branches with git tidy, deleting only what cannot lose work; recognises squash and rebase merges (v1; checked on 12 built scenarios). The git tidy command itself comes from install.sh.",
       "source": "./",

@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>__PAGE_TITLE__ — Walkthrough Report</title>
+<style>
+  :root { --bg:#fafaf9; --card:#ffffff; --ink:#1c1917; --muted:#57534e; --line:#e7e5e4; --high:#b91c1c; --med:#b45309; --low:#1d4ed8; --ok:#15803d; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--ink); line-height:1.55; }
+  header { background:var(--card); border-bottom:1px solid var(--line); padding:20px 24px; }
+  main { max-width:1180px; margin:24px auto; padding:0 20px 72px; }
+  h1 { margin:0 0 6px; font-size:1.5rem; }
+  h2 { font-size:1.15rem; margin:28px 0 12px; }
+  .pills { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
+  .pill { font-size:.82rem; background:#f5f5f4; border:1px solid var(--line); border-radius:999px; padding:3px 10px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px 20px; margin-bottom:14px; }
+  table { width:100%; border-collapse:collapse; font-size:.92rem; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  .finding-grid { display:grid; grid-template-columns:minmax(280px,46%) 1fr; gap:18px; align-items:start; }
+  @media (max-width:860px) { .finding-grid { grid-template-columns:1fr; } }
+  .shot-wrap { position:relative; border:1px solid var(--line); border-radius:8px; overflow:hidden; background:#f5f5f4; }
+  .shot-wrap img { display:block; width:100%; height:auto; }
+  .pin { position:absolute; width:26px; height:26px; margin:-13px 0 0 -13px; border-radius:50%; background:var(--high); color:#fff; font-weight:700; font-size:.78rem; display:flex; align-items:center; justify-content:center; border:2px solid #fff; box-shadow:0 2px 6px rgba(0,0,0,.35); }
+  .badge { display:inline-block; padding:2px 8px; border-radius:6px; font-size:.78rem; font-weight:700; color:#fff; margin-right:6px; }
+  .sev-high { background:var(--high); }
+  .sev-medium { background:var(--med); }
+  .sev-low { background:var(--low); }
+  .unval { background:#7c2d12; }
+  .kv { margin:6px 0; font-size:.93rem; }
+  .kv strong { color:var(--ink); }
+  .quote { background:#f5f5f4; border-left:3px solid #a8a29e; padding:6px 10px; font-family:ui-monospace,monospace; font-size:.82rem; margin:8px 0; overflow-wrap:anywhere; }
+  .decision-bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:12px; padding-top:10px; border-top:1px dashed var(--line); }
+  .decision-bar button { border:1px solid var(--line); background:#fff; color:var(--ink); border-radius:6px; padding:5px 12px; cursor:pointer; font:inherit; font-size:.85rem; }
+  .decision-bar button.active-accept { background:var(--ok); color:#fff; border-color:var(--ok); }
+  .decision-bar button.active-reject { background:var(--high); color:#fff; border-color:var(--high); }
+  .decision-bar input { flex:1; min-width:180px; border:1px solid var(--line); border-radius:6px; padding:5px 8px; font:inherit; font-size:.85rem; }
+  .toolbar { position:sticky; bottom:12px; background:#1c1917; color:#fff; padding:12px 18px; border-radius:10px; display:flex; justify-content:space-between; align-items:center; gap:12px; margin-top:24px; }
+  .toolbar button { background:#2563eb; color:#fff; border:0; border-radius:8px; padding:8px 16px; font:inherit; font-weight:600; cursor:pointer; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="r-title"></h1>
+  <div class="pills" id="r-pills"></div>
+</header>
+<main>
+  <section class="card" id="sec-roles"></section>
+  <section class="card" id="sec-preserved"></section>
+  <section class="card" id="sec-overrides" style="display:none"></section>
+  <h2 id="hdr-findings"></h2>
+  <div id="sec-findings"></div>
+  <h2 id="hdr-cards" style="display:none"></h2>
+  <div id="sec-cards"></div>
+  <div class="toolbar">
+    <span id="dec-summary"></span>
+    <button id="export-btn" type="button"></button>
+  </div>
+</main>
+<script id="report-data" type="application/json">__REPORT_JSON__</script>
+<script>
+const R = JSON.parse(document.getElementById('report-data').textContent);
+const zh = R.lang === 'zh';
+const decisions = {};
+
+function el(tag, text, cls) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined) n.textContent = text;
+  return n;
+}
+
+document.getElementById('r-title').textContent = R.title + (zh ? ' — 黑盒认知走查报告' : ' — Black-Box Walkthrough Report');
+const pills = document.getElementById('r-pills');
+[
+  (zh ? '模式: ' : 'Mode: ') + R.mode,
+  (zh ? '隔离: ' : 'Isolation: ') + R.isolation_level,
+  (zh ? '执行: ' : 'Exec: ') + R.execution_mode,
+  (zh ? '样本: ' : 'Samples: ') + R.sample_mode + (R.single_sample_reason ? ' (' + R.single_sample_reason + ')' : ''),
+  ...(R.urls || []),
+].forEach(t => pills.appendChild(el('span', t, 'pill')));
+
+// 1. Roles
+const sRoles = document.getElementById('sec-roles');
+sRoles.appendChild(el('h2', zh ? '1. 角色走查结果' : '1. Role Walkthrough Outcomes'));
+const rt = el('table');
+const rh = el('tr');
+(zh ? ['角色','步数','摩擦计数','静态画面','结局'] : ['Role','Steps','Friction','Static screens','Outcome']).forEach(h => rh.appendChild(el('th', h)));
+rt.appendChild(rh);
+(R.roles || []).forEach(r => {
+  const tr = el('tr');
+  [r.name + ' (' + r.id + ')', r.step_count + '/' + R.max_steps, String(r.friction_count), String(r.screen_count), r.status].forEach(v => tr.appendChild(el('td', v)));
+  rt.appendChild(tr);
+});
+sRoles.appendChild(rt);
+
+// 2. Preserved good designs
+const sPres = document.getElementById('sec-preserved');
+sPres.appendChild(el('h2', zh ? '2. 0 摩擦好设计与必须保留的能力' : '2. Preserved Good Designs (Do Not Prune)'));
+const ul = el('ul');
+(R.preserved_good_designs || []).forEach(p => {
+  const li = el('li');
+  li.appendChild(el('strong', p.area + ': '));
+  li.appendChild(document.createTextNode(p.why_keep || ''));
+  ul.appendChild(li);
+});
+sPres.appendChild(ul);
+
+// 3. Overrides
+if ((R.audit_overrides || []).length) {
+  const sOv = document.getElementById('sec-overrides');
+  sOv.style.display = 'block';
+  sOv.appendChild(el('h2', zh ? '3. 独立看图核查纠偏（防伪顺畅）' : '3. Independent Screenshot Audit Overrides'));
+  const oul = el('ul');
+  R.audit_overrides.forEach(o => {
+    const li = el('li');
+    li.appendChild(el('strong', o.step_id + ': '));
+    li.appendChild(document.createTextNode(o.reason || ''));
+    oul.appendChild(li);
+  });
+  sOv.appendChild(oul);
+}
+
+// 4. Findings
+document.getElementById('hdr-findings').textContent = zh ? '结构化问题与六步减法改法（逐条拍板）' : 'Structured Findings & 6-Step Subtraction Fixes';
+const fWrap = document.getElementById('sec-findings');
+(R.findings || []).forEach((f, idx) => {
+  decisions[f.id] = { status: 'undecided', note: '' };
+  const card = el('article', undefined, 'card');
+  const head = el('div');
+  head.appendChild(el('span', (f.severity || 'low').toUpperCase(), 'badge sev-' + (f.severity || 'low')));
+  if (f.unvalidated) head.appendChild(el('span', 'UNVALIDATED', 'badge unval'));
+  head.appendChild(el('strong', f.id + ' · ' + f.title));
+  card.appendChild(head);
+
+  const grid = el('div', undefined, 'finding-grid');
+  const left = el('div');
+  if (f.screenshot_rel) {
+    const sw = el('div', undefined, 'shot-wrap');
+    const img = el('img');
+    img.src = f.screenshot_rel;
+    img.alt = f.id + ' screenshot';
+    sw.appendChild(img);
+    if (f.pin && typeof f.pin.x_pct === 'number' && typeof f.pin.y_pct === 'number') {
+      const pin = el('div', String(idx + 1), 'pin');
+      pin.style.left = f.pin.x_pct + '%';
+      pin.style.top = f.pin.y_pct + '%';
+      sw.appendChild(pin);
+    }
+    left.appendChild(sw);
+  }
+  left.appendChild(el('div', (zh ? '证据锚点: ' : 'Anchor: ') + f.evidence_type + ':' + f.evidence_id, 'kv'));
+  if (f.verbatim_quote) left.appendChild(el('div', f.verbatim_quote, 'quote'));
+
+  const right = el('div');
+  const addKV = (k, v) => {
+    if (!v) return;
+    const d = el('div', undefined, 'kv');
+    d.appendChild(el('strong', k + ': '));
+    d.appendChild(document.createTextNode(v));
+    right.appendChild(d);
+  };
+  addKV(zh ? '认知机制' : 'Mechanism', f.cognitive_mechanism);
+  addKV(zh ? '用户遭遇' : 'User experienced', f.what_user_experienced);
+  addKV(zh ? '减法阶梯' : 'Subtraction step', f.action_label || f.action_type);
+  addKV(zh ? '建议改法' : 'Proposed fix', f.fix_proposal);
+  addKV(zh ? '首屏挤掉 / 降权' : 'Replaces / demotes', f.replaces_or_demotes);
+  addKV(zh ? '特批理由' : 'Exception justification', f.exception_justification);
+  addKV(zh ? '黑盒诚实标注' : 'Honesty tag', f.honesty_tag);
+  if (f.unvalidated && (f.validation_errors || []).length) {
+    addKV(zh ? '未过机检原因' : 'Validation errors', f.validation_errors.join('; '));
+  }
+
+  const bar = el('div', undefined, 'decision-bar');
+  const btnA = el('button', zh ? '采纳' : 'Accept');
+  const btnR = el('button', zh ? '不做' : 'Reject');
+  const noteIn = el('input');
+  noteIn.placeholder = zh ? '批注（可选）' : 'Optional note';
+  const refresh = () => {
+    btnA.className = decisions[f.id].status === 'accept' ? 'active-accept' : '';
+    btnR.className = decisions[f.id].status === 'reject' ? 'active-reject' : '';
+    updateSummary();
+  };
+  btnA.onclick = () => { decisions[f.id].status = decisions[f.id].status === 'accept' ? 'undecided' : 'accept'; refresh(); };
+  btnR.onclick = () => { decisions[f.id].status = decisions[f.id].status === 'reject' ? 'undecided' : 'reject'; refresh(); };
+  noteIn.oninput = () => { decisions[f.id].note = noteIn.value; };
+  bar.append(btnA, btnR, noteIn);
+  right.appendChild(bar);
+
+  grid.append(left, right);
+  card.appendChild(grid);
+  fWrap.appendChild(card);
+});
+
+// 5. Attention Cards
+if ((R.attention_cards || []).length) {
+  const hc = document.getElementById('hdr-cards');
+  hc.style.display = 'block';
+  hc.textContent = zh ? '改后注意力与减法去向卡' : 'Before/After Attention Cards';
+  const cWrap = document.getElementById('sec-cards');
+  R.attention_cards.forEach(c => {
+    const card = el('section', undefined, 'card');
+    card.appendChild(el('h3', c.page || 'Screen'));
+    const cq = el('p');
+    cq.appendChild(el('strong', (zh ? '唯一核心问题：' : 'Core question: ')));
+    cq.appendChild(document.createTextNode(c.core_question || ''));
+    card.appendChild(cq);
+    const ol = el('ol');
+    (c.after_top_focal_points || []).forEach(fp => ol.appendChild(el('li', fp)));
+    card.appendChild(ol);
+    if ((c.dispositions || []).length) {
+      const dt = el('table');
+      const dh = el('tr');
+      (zh ? ['现有元素','去向动作','落点说明'] : ['Current element','Action','Destination']).forEach(h => dh.appendChild(el('th', h)));
+      dt.appendChild(dh);
+      c.dispositions.forEach(d => {
+        const tr = el('tr');
+        [d.element || '', d.action || '', d.destination || ''].forEach(v => tr.appendChild(el('td', v)));
+        dt.appendChild(tr);
+      });
+      card.appendChild(dt);
+    }
+    cWrap.appendChild(card);
+  });
+}
+
+function updateSummary() {
+  const vals = Object.values(decisions);
+  const acc = vals.filter(v => v.status === 'accept').length;
+  const rej = vals.filter(v => v.status === 'reject').length;
+  document.getElementById('dec-summary').textContent = zh
+    ? `已拍板：采纳 ${acc} · 不做 ${rej} · 未决 ${vals.length - acc - rej}`
+    : `Decisions: ${acc} accepted · ${rej} rejected · ${vals.length - acc - rej} undecided`;
+}
+updateSummary();
+
+const expBtn = document.getElementById('export-btn');
+expBtn.textContent = zh ? '导出 decisions.md' : 'Export decisions.md';
+expBtn.onclick = () => {
+  const lines = ['# ' + R.title + (zh ? ' — 拍板清单' : ' — Decisions'), ''];
+  (R.findings || []).forEach(f => {
+    const d = decisions[f.id] || { status: 'undecided', note: '' };
+    lines.push(`- [${d.status.toUpperCase()}] **${f.id}** (${f.action_type}): ${f.title}${d.note ? ' — ' + d.note : ''}`);
+  });
+  const blob = new Blob([lines.join('\n') + '\n'], { type: 'text/markdown;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'decisions.md';
+  a.click();
+};
+</script>
+</body>
+</html>
