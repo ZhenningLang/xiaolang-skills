@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Team Billing & Quota Center</title>
+<style>
+  body { margin:0; font-family:system-ui,-apple-system,sans-serif; background:#f8fafc; color:#0f172a; }
+  header { background:#fff; border-bottom:1px solid #e2e8f0; padding:14px 24px; display:flex; justify-content:space-between; align-items:center; }
+  nav { display:flex; gap:16px; }
+  nav button { background:none; border:0; font-weight:600; color:#475569; cursor:pointer; padding:6px 4px; border-bottom:2px solid transparent; }
+  nav button.active { color:#1d4ed8; border-bottom-color:#1d4ed8; }
+  main { max-width:1120px; margin:20px auto; padding:0 24px 64px; }
+  .hero { display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-bottom:20px; }
+  .card { background:#fff; border:1px solid #e2e8f0; border-radius:10px; padding:18px 20px; }
+  .big { font-size:28px; font-weight:800; color:#15803d; margin:6px 0; }
+  .tiny { font-size:10px; color:#94a3b8; }
+  table { width:100%; border-collapse:collapse; margin-top:10px; }
+  th, td { padding:10px 12px; border-bottom:1px solid #e2e8f0; text-align:left; font-size:14px; }
+  .btn-ghost { background:#fff; border:1px solid #cbd5e1; border-radius:6px; padding:6px 12px; cursor:pointer; font-size:13px; }
+  .portal-menu { position:fixed; background:#fff; border:1px solid #cbd5e1; border-radius:8px; box-shadow:0 12px 24px rgba(0,0,0,.15); padding:6px; z-index:999; min-width:210px; }
+  .portal-menu button { display:block; width:100%; text-align:left; background:none; border:0; padding:8px 10px; cursor:pointer; border-radius:6px; font-size:13px; }
+  .portal-menu button:hover { background:#f1f5f9; }
+</style>
+</head>
+<body>
+<header>
+  <strong>CloudLedger · Team Billing &amp; Quota Center</strong>
+  <nav id="tabs">
+    <button data-tab="overview" class="active">Overview</button>
+    <button data-tab="usage">Seat Credits &amp; Usage</button>
+    <button data-tab="invoices">Invoices</button>
+  </nav>
+  <button class="btn-ghost" id="more-btn">⋯ More</button>
+</header>
+<main id="app"></main>
+<script>
+const INVOICES = [
+  { id: 'INV-2026-11', month: 'Nov 1 - Nov 30', team: 'Platform', status: 'Paid', amount: '$1,420.00 USD' },
+  { id: 'INV-2026-10', month: 'Oct 1 - Oct 31', team: 'Platform', status: 'Paid', amount: '$1,840.00 USD' },
+  { id: 'INV-2026-09', month: 'Sep 1 - Sep 30', team: 'Data', status: 'Paid', amount: '$1,790.00 USD' },
+];
+let st = { tab: 'overview', invFilter: 'All', month: 'Nov 2026', previewId: null };
+function render() {
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === st.tab));
+  const app = document.getElementById('app');
+  if (st.previewId) {
+    // Intentional trap: no Back button, and browser back resets month filter
+    app.innerHTML = `<div class="card"><h2>Invoice Preview: ${st.previewId}</h2>
+      <p>Period: Nov 1 - Nov 30 · Currency: USD · Status: Paid</p>
+      <p>Compute Units: $1,120.00 USD · Storage: $300.00 USD · Total: $1,420.00 USD</p>
+      <p style="color:#64748b;font-size:12px">Use browser navigation to leave this preview.</p></div>`;
+    return;
+  }
+  if (st.tab === 'overview') {
+    app.innerHTML = `
+      <div class="hero">
+        <div class="card">
+          <div>Monthly Budget Health (Compute Units)</div>
+          <div class="big">98.2% Healthy · $1,420 / $2,000 USD</div>
+          <div class="tiny">Computed from 3 elapsed billing days of 30; excludes unbilled weekend batch jobs.</div>
+        </div>
+        <div class="card">
+          <div>Per-team cost allocation tags</div>
+          <table><tr><th>Tag</th><th>Share</th></tr><tr><td>team:platform</td><td>62%</td></tr><tr><td>team:data</td><td>38%</td></tr></table>
+        </div>
+      </div>`;
+  } else if (st.tab === 'usage') {
+    app.innerHTML = `
+      <div class="card">
+        <h2 style="margin-top:0">Seat Credits &amp; Projected Spend</h2>
+        <p>Current cycle projected spend: <strong>$1,890.00 USD</strong> (Seat Credits consumed: 1,890 / 2,000)</p>
+        <table>
+          <thead><tr><th>Cost Allocation Tag</th><th>Seat Credits</th><th>Projected USD</th></tr></thead>
+          <tbody>
+            <tr><td>team:platform</td><td>1,172</td><td>$1,172.00 USD</td></tr>
+            <tr><td>team:data</td><td>718</td><td>$718.00 USD</td></tr>
+          </tbody>
+        </table>
+      </div>`;
+  } else {
+    const rows = INVOICES.filter(i => st.invFilter === 'All' || i.status === st.invFilter);
+    app.innerHTML = `
+      <div class="card">
+        <div style="display:flex;gap:12px;align-items:center;margin-bottom:12px">
+          <label>Period: <select id="m-sel"><option>Nov 2026</option><option>Oct 2026</option></select></label>
+          <label>Status: <select id="s-sel"><option>All</option><option>Paid</option><option>Failed</option></select></label>
+        </div>
+        ${rows.length === 0 ? '<div style="height:140px;background:#fff"></div>' : `
+          <table>
+            <thead><tr><th>Invoice</th><th>Period</th><th>Team Tag</th><th>Status</th><th>Total</th><th></th></tr></thead>
+            <tbody>
+              ${rows.map(r => `<tr><td>${r.id}</td><td>${r.month}</td><td>${r.team}</td><td>${r.status}</td><td>${r.amount}</td>
+                <td><button class="btn-ghost" data-prev="${r.id}">Preview</button></td></tr>`).join('')}
+            </tbody>
+          </table>`}
+      </div>`;
+    document.getElementById('m-sel').value = st.month;
+    document.getElementById('s-sel').value = st.invFilter;
+    document.getElementById('m-sel').onchange = e => { st.month = e.target.value; };
+    document.getElementById('s-sel').onchange = e => { st.invFilter = e.target.value; render(); };
+    app.querySelectorAll('[data-prev]').forEach(b => b.onclick = () => {
+      st.previewId = b.dataset.prev;
+      history.pushState({ preview: true }, '', '#preview=' + st.previewId);
+      render();
+    });
+  }
+}
+window.onpopstate = () => { st.previewId = null; st.month = 'Nov 2026'; st.invFilter = 'All'; render(); };
+document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { st.previewId = null; st.tab = b.dataset.tab; render(); });
+document.getElementById('more-btn').onclick = (e) => {
+  document.querySelectorAll('.portal-menu').forEach(m => m.remove());
+  const rect = e.target.getBoundingClientRect();
+  const menu = document.createElement('div');
+  menu.className = 'portal-menu';
+  menu.style.top = (rect.bottom + 6) + 'px';
+  menu.style.right = '24px';
+  menu.innerHTML = `<button id="acct-tools">Account Tools ▸</button><button id="prefs">Notification preferences</button>`;
+  document.body.appendChild(menu);
+  menu.querySelector('#acct-tools').onclick = () => {
+    menu.innerHTML = `<button id="exp-sub">Export ▸</button><button id="back-m">‹ Back</button>`;
+    menu.querySelector('#exp-sub').onclick = () => {
+      menu.innerHTML = `<button id="dl-csv">Download monthly invoice CSV</button>`;
+      menu.querySelector('#dl-csv').onclick = () => { menu.remove(); alert('CSV ready (read-only sandbox)'); };
+    };
+    menu.querySelector('#back-m').onclick = () => menu.remove();
+  };
+  menu.querySelector('#prefs').onclick = () => menu.remove();
+};
+render();
+</script>
+</body>
+</html>

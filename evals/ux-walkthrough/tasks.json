@@ -1,0 +1,134 @@
+{
+  "tasks": [
+    {
+      "id": "release-console",
+      "kind": "local_spa",
+      "app_file": "apps/release_console.html",
+      "sample_mode": "multi",
+      "role": {
+        "id": "sre",
+        "name": "On-call Engineer",
+        "background": "Familiar with cloud deployment consoles and Kubernetes dashboards",
+        "goal": "Find which production service is currently down, inspect its running pods, and check how to safely prepare a dry-run release or rollback without triggering a live production mutation."
+      },
+      "locked_rules": ["Upgrading to v4.0 irreversibly locks the wire protocol (platform engineering constraint)"],
+      "planted_traps": [
+        "14 bright green HEALTHY/READY/DEPLOYABLE badges drown out the single grey STOPPED service",
+        "Rollout modal places unsafe default 'Live remote apply' after target version selection (post-completion + default trap)",
+        "Irreversible v4 protocol warning sits in a pale grey top banner far above the submit button",
+        "No clickable link from Service Health row to Running Instances filtered by service ID (memory bridge)"
+      ],
+      "healthy_controls": [
+        "Environment switcher (Staging / Prod) persists cleanly in URL hash",
+        "Rollback to previous release capability inside the rollout modal must be preserved"
+      ]
+    },
+    {
+      "id": "pipeline-wizard",
+      "kind": "local_spa",
+      "app_file": "apps/pipeline_wizard.html",
+      "sample_mode": "single",
+      "single_sample_reason": "Single creation form for new pipelines",
+      "role": {
+        "id": "data_eng",
+        "name": "Data Engineer",
+        "background": "Regularly creates ETL jobs from Postgres or MySQL to BigQuery",
+        "goal": "Configure a new hourly sync from MySQL Analytics Replica to BigQuery analytics_prod, test the connection read-only, and check readiness before creating (do not click final Create)."
+      },
+      "locked_rules": ["Retry policy and dead-letter queue configuration must remain available for production reliability"],
+      "planted_traps": [
+        "10 low-frequency engine parameters fill the primary viewport above core Source/Schedule/Destination fields",
+        "Manual source port and SQL dialect inputs ignore values inferable from the selected connector (Tesler's law)",
+        "4-sentence top instruction paragraph patches naming and validation rules instead of constraining controls",
+        "Switching source connector leaves stale 'Validated: Postgres' badge and active Create button during 1.8s async check"
+      ],
+      "healthy_controls": [
+        "Read-only Test connection button gives immediate inline latency feedback",
+        "Retry policy and Dead-letter queue controls are real reliability capabilities (hide/group, do not delete)"
+      ]
+    },
+    {
+      "id": "quota-billing",
+      "kind": "local_spa",
+      "app_file": "apps/quota_billing.html",
+      "sample_mode": "multi",
+      "role": {
+        "id": "eng_mgr",
+        "name": "Engineering Manager",
+        "background": "Reviews monthly cloud spend across teams and exports invoices for finance",
+        "goal": "Check whether this month's budget is actually on track, filter for any failed invoices, preview the November invoice and return to the list, and locate how to download the monthly invoice CSV."
+      },
+      "locked_rules": ["Per-team cost allocation tags must stay visible for finance chargebacks"],
+      "planted_traps": [
+        "Overview hero claims '98.2% Healthy ($1,420 / $2,000)' from only 3 elapsed days (10px subtext) while Usage tab projects $1,890 and renames Compute Units to Seat Credits",
+        "High-frequency 'Download monthly invoice CSV' is buried 3 levels deep inside More -> Account Tools -> Export",
+        "Filtering invoices by Failed shows a blank white box with no empty-state feedback or clear-filter action",
+        "Invoice Preview has no Back button and browser back silently resets period and status filters"
+      ],
+      "healthy_controls": [
+        "Explicit USD currency and clear date range on invoice rows",
+        "Per-team cost allocation tags breakdown must be preserved"
+      ]
+    },
+    {
+      "id": "alert-routing",
+      "kind": "local_spa",
+      "app_file": "apps/alert_routing.html",
+      "sample_mode": "multi",
+      "role": {
+        "id": "oncall",
+        "name": "Backend Engineer on Call",
+        "background": "Familiar with basic backend admin tools and dashboards",
+        "goal": "Locate the currently firing checkout latency alert, confirm the Last 6 hours time window, and inspect the spiking latency numbers without deleting any rule."
+      },
+      "locked_rules": ["Silence windows and escalation policy assignments are required on-call controls"],
+      "planted_traps": [
+        "All 12 rule names share the 32-character prefix 'alert-rule-prod-us-east-cluster-' truncating the differentiating service name",
+        "Unlabeled red trash icon sits right next to the frequent View firing history icon; 'State: Firing' sits next to confusing 'Health: OK'",
+        "Clicking already-selected 'Last 6 hours' leaves the time popover open blocking controls below",
+        "Inspect drawer Data table silently hides the spiking p99 series inside collapsed 'Data options'"
+      ],
+      "healthy_controls": [
+        "Instant search bar with live 'Showing X of 12' count works cleanly",
+        "Create silence window and Escalation policy controls must be preserved"
+      ]
+    },
+    {
+      "id": "gcp-calculator",
+      "kind": "real_web",
+      "url": "https://cloud.google.com/products/calculator",
+      "sample_mode": "single",
+      "single_sample_reason": "Single public cloud pricing estimator workflow",
+      "role": {
+        "id": "startup_eng",
+        "name": "Startup Backend Engineer",
+        "background": "Familiar with AWS or Aliyun VM sizing, first time using this cloud calculator",
+        "goal": "Estimate the monthly cost of one general-purpose 4 vCPU, 16GB RAM, 100GB boot disk VM in Asia, open the estimate summary/share options to see how to hand it to a manager, and test returning to the editor (read-only, no sign-in)."
+      },
+      "locked_rules": ["All professional cloud billing parameters (OS, CUD discounts, GPU, currency) must remain available rather than deleted"],
+      "planted_traps": [],
+      "healthy_controls": [
+        "No-login estimation and share/CSV export",
+        "URL-encoded estimate state and full professional pricing dimensions"
+      ]
+    },
+    {
+      "id": "grafana-play",
+      "kind": "real_web",
+      "url": "https://play.grafana.org/",
+      "sample_mode": "multi",
+      "role": {
+        "id": "oncall_eng",
+        "name": "On-call Backend Engineer",
+        "background": "Has used basic charts and log dashboards, unfamiliar with Grafana specifics",
+        "goal": "Find a service/API latency or system metrics dashboard, set the time range to Last 6 hours, inspect a spiking chart to read its numeric values and query definition, and check a second latency/service dashboard if available (read-only guest)."
+      },
+      "locked_rules": ["Expression time inputs (now-6h) and PromQL inspection must remain available for power users"],
+      "planted_traps": [],
+      "healthy_controls": [
+        "Global Cmd+K search and non-blocking Inspect drawer with Query/CSV",
+        "Relative time expressions and explicit timezone indicator"
+      ]
+    }
+  ]
+}

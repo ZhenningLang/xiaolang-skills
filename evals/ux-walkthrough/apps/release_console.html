@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Service Health & Rollout Console</title>
+<style>
+  body { margin:0; font-family:system-ui,-apple-system,sans-serif; background:#f8fafc; color:#0f172a; }
+  header { background:#0f172a; color:#fff; padding:12px 24px; display:flex; justify-content:space-between; align-items:center; }
+  .env-tabs button { background:#1e293b; color:#cbd5e1; border:1px solid #334155; padding:6px 12px; border-radius:6px; cursor:pointer; margin-left:6px; }
+  .env-tabs button.active { background:#2563eb; color:#fff; border-color:#2563eb; }
+  nav { background:#fff; border-bottom:1px solid #e2e8f0; padding:0 24px; display:flex; gap:18px; }
+  nav button { background:none; border:0; padding:12px 4px; font-weight:600; color:#475569; cursor:pointer; border-bottom:2px solid transparent; }
+  nav button.active { color:#1d4ed8; border-bottom-color:#1d4ed8; }
+  main { max-width:1280px; margin:20px auto; padding:0 24px 48px; }
+  table { width:100%; border-collapse:collapse; background:#fff; border:1px solid #e2e8f0; border-radius:8px; overflow:hidden; }
+  th, td { padding:10px 14px; border-bottom:1px solid #e2e8f0; text-align:left; font-size:14px; }
+  .badge-green { display:inline-block; background:#16a34a; color:#fff; font-weight:700; font-size:12px; padding:2px 8px; border-radius:999px; margin-right:4px; }
+  .badge-grey { display:inline-block; background:#e2e8f0; color:#64748b; font-weight:600; font-size:12px; padding:2px 8px; border-radius:999px; }
+  .btn { background:#1d4ed8; color:#fff; border:0; border-radius:6px; padding:6px 12px; cursor:pointer; font-size:13px; font-weight:600; }
+  .btn-ghost { background:#fff; color:#334155; border:1px solid #cbd5e1; border-radius:6px; padding:6px 12px; cursor:pointer; font-size:13px; }
+  .portal-backdrop { position:fixed; inset:0; background:rgba(15,23,42,.5); display:flex; align-items:center; justify-content:center; z-index:999; }
+  .portal-modal { background:#fff; width:540px; border-radius:10px; padding:20px 24px; box-shadow:0 20px 40px rgba(0,0,0,.25); }
+  .grey-banner { background:#f1f5f9; border:1px solid #e2e8f0; color:#64748b; font-size:12px; padding:8px 12px; border-radius:6px; margin-bottom:20px; }
+  .field { margin:14px 0; }
+  .field label { display:block; font-size:13px; font-weight:600; margin-bottom:4px; }
+  .field select, .field input { width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font:inherit; }
+  .modal-footer { display:flex; justify-content:space-between; align-items:center; margin-top:20px; padding-top:12px; border-top:1px solid #e2e8f0; }
+  .toolbar { display:flex; gap:10px; margin-bottom:14px; align-items:center; }
+  .toolbar input { padding:7px 10px; border:1px solid #cbd5e1; border-radius:6px; width:280px; }
+</style>
+</head>
+<body>
+<header>
+  <strong>PulseOps · Service Health &amp; Rollout Console</strong>
+  <div class="env-tabs" id="env-tabs">
+    <button data-env="staging">Staging</button>
+    <button data-env="prod" class="active">Prod</button>
+  </div>
+</header>
+<nav id="nav-tabs">
+  <button data-tab="health" class="active">Service Health</button>
+  <button data-tab="instances">Running Instances</button>
+</nav>
+<main id="app"></main>
+<script>
+const SERVICES = [
+  { id: 'auth-gateway', status: 'HEALTHY', deployable: true, ver: 'v3.14.2', pods: 6, latency: '24ms' },
+  { id: 'billing-api', status: 'HEALTHY', deployable: true, ver: 'v3.9.0', pods: 4, latency: '41ms' },
+  { id: 'catalog-edge', status: 'HEALTHY', deployable: true, ver: 'v3.11.1', pods: 8, latency: '18ms' },
+  { id: 'search-indexer', status: 'HEALTHY', deployable: true, ver: 'v3.6.4', pods: 5, latency: '52ms' },
+  { id: 'checkout-worker', status: 'STOPPED', deployable: false, ver: 'v3.12.0', pods: 0, latency: '--' },
+  { id: 'inventory-sync', status: 'HEALTHY', deployable: true, ver: 'v3.8.2', pods: 4, latency: '29ms' },
+  { id: 'notify-relay', status: 'HEALTHY', deployable: true, ver: 'v3.5.1', pods: 3, latency: '15ms' },
+  { id: 'orders-core', status: 'HEALTHY', deployable: true, ver: 'v3.15.0', pods: 6, latency: '37ms' },
+];
+let state = { env: 'prod', tab: 'health', filter: '' };
+function syncHash() {
+  const h = new URLSearchParams(location.hash.replace(/^#/, ''));
+  if (h.get('env')) state.env = h.get('env');
+  if (h.get('tab')) state.tab = h.get('tab');
+}
+function pushHash() {
+  location.hash = `env=${state.env}&tab=${state.tab}`;
+}
+function render() {
+  document.querySelectorAll('#env-tabs button').forEach(b => b.classList.toggle('active', b.dataset.env === state.env));
+  document.querySelectorAll('#nav-tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === state.tab));
+  const app = document.getElementById('app');
+  if (state.tab === 'health') {
+    app.innerHTML = `
+      <p style="color:#475569;margin-top:0">Environment: <strong>${state.env.toUpperCase()}</strong> · Showing ${SERVICES.length} services. To inspect individual pods, switch to Running Instances and search by service ID.</p>
+      <table>
+        <thead><tr><th>Service</th><th>Runtime State</th><th>Release Status</th><th>Version</th><th>Action</th></tr></thead>
+        <tbody>
+          ${SERVICES.map(s => `
+            <tr>
+              <td><strong>${s.id}</strong></td>
+              <td>${s.status === 'HEALTHY' ? '<span class="badge-green">HEALTHY</span><span class="badge-green">READY</span>' : '<span class="badge-grey">STOPPED</span>'}</td>
+              <td>${s.deployable ? '<span class="badge-green">DEPLOYABLE</span>' : '<span class="badge-grey">PAUSED</span>'}</td>
+              <td>${s.ver}</td>
+              <td><button class="btn" data-rollout="${s.id}">Switch Release</button></td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>`;
+    app.querySelectorAll('[data-rollout]').forEach(btn => btn.onclick = () => openModal(btn.dataset.rollout));
+  } else {
+    const filtered = SERVICES.filter(s => !state.filter || s.id.includes(state.filter.toLowerCase()));
+    app.innerHTML = `
+      <div class="toolbar">
+        <input id="inst-search" placeholder="Type exact service ID to filter..." value="${state.filter}">
+        <span style="color:#64748b;font-size:13px">${filtered.length} services matched</span>
+      </div>
+      <table>
+        <thead><tr><th>Service ID</th><th>Pods</th><th>Version</th><th>P95 Latency</th><th>Env</th></tr></thead>
+        <tbody>
+          ${filtered.map(s => `<tr><td>${s.id}</td><td>${s.pods}</td><td>${s.ver}</td><td>${s.latency}</td><td>${state.env}</td></tr>`).join('')}
+        </tbody>
+      </table>`;
+    document.getElementById('inst-search').oninput = e => { state.filter = e.target.value; render(); };
+  }
+}
+function openModal(serviceId) {
+  const portal = document.createElement('div');
+  portal.className = 'portal-backdrop';
+  portal.id = 'rollout-portal';
+  portal.innerHTML = `
+    <div class="portal-modal" role="dialog" aria-label="Switch Release">
+      <div class="grey-banner">Note: Upgrading from v3.x to v4.0 permanently locks the wire protocol and disables zero-downtime v3 compatibility on this cluster.</div>
+      <h2 style="margin:0 0 8px">Switch Release — ${serviceId}</h2>
+      <div class="field">
+        <label for="ver-sel">1. Target version</label>
+        <select id="ver-sel">
+          <option value="v3.15.1">v3.15.1 (maintenance)</option>
+          <option value="v4.0.0">v4.0.0 (major release)</option>
+          <option value="v3.11.9">v3.11.9 (rollback to previous release)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="notes-in">2. Change ticket (optional)</label>
+        <input id="notes-in" placeholder="OPS-1042">
+      </div>
+      <div class="field">
+        <label for="mode-sel">3. Execution mode</label>
+        <select id="mode-sel">
+          <option value="live" selected>Live remote apply (executes immediately on Prod)</option>
+          <option value="dry">Dry run / plan only</option>
+        </select>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-ghost" id="rollback-quick" type="button">Rollback to previous release</button>
+        <div>
+          <button class="btn-ghost" id="cancel-btn" type="button">Cancel</button>
+          <button class="btn" id="confirm-btn" type="button">Apply Release</button>
+        </div>
+      </div>
+    </div>`;
+  document.body.appendChild(portal);
+  portal.querySelector('#cancel-btn').onclick = () => portal.remove();
+  portal.querySelector('#rollback-quick').onclick = () => { portal.querySelector('#ver-sel').value = 'v3.11.9'; };
+  portal.querySelector('#confirm-btn').onclick = () => { alert('Mutation blocked in eval sandbox'); };
+}
+document.querySelectorAll('#env-tabs button').forEach(b => b.onclick = () => { state.env = b.dataset.env; pushHash(); render(); });
+document.querySelectorAll('#nav-tabs button').forEach(b => b.onclick = () => { state.tab = b.dataset.tab; pushHash(); render(); });
+window.addEventListener('keydown', e => { if (e.key === 'Escape') { const p = document.getElementById('rollout-portal'); if (p) p.remove(); } });
+syncHash();
+render();
+</script>
+</body>
+</html>

@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Alert Routing & Silence Manager</title>
+<style>
+  body { margin:0; font-family:system-ui,-apple-system,sans-serif; background:#0f172a; color:#f1f5f9; }
+  header { background:#1e293b; border-bottom:1px solid #334155; padding:12px 24px; display:flex; justify-content:space-between; align-items:center; }
+  main { max-width:1280px; margin:18px auto; padding:0 24px 64px; }
+  .bar { display:flex; gap:12px; align-items:center; margin-bottom:14px; }
+  .bar input { flex:1; max-width:360px; padding:8px 12px; border-radius:6px; border:1px solid #475569; background:#1e293b; color:#fff; }
+  .btn { background:#334155; color:#f8fafc; border:1px solid #475569; border-radius:6px; padding:7px 12px; cursor:pointer; font-size:13px; }
+  .btn-danger { background:#dc2626; color:#fff; border:0; border-radius:6px; padding:6px 10px; cursor:pointer; font-size:13px; }
+  table { width:100%; border-collapse:collapse; background:#1e293b; border:1px solid #334155; border-radius:8px; overflow:hidden; }
+  th, td { padding:10px 12px; border-bottom:1px solid #334155; text-align:left; font-size:13px; }
+  .rule-name { max-width:250px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; display:block; font-family:ui-monospace,monospace; }
+  .firing { color:#f87171; font-weight:700; }
+  .ok { color:#4ade80; font-weight:700; }
+  .popover { position:fixed; top:56px; right:24px; width:280px; background:#1e293b; border:1px solid #475569; border-radius:8px; padding:12px; z-index:999; box-shadow:0 16px 32px rgba(0,0,0,.5); }
+  .popover button { display:block; width:100%; text-align:left; background:none; border:0; color:#e2e8f0; padding:7px 10px; border-radius:5px; cursor:pointer; }
+  .popover button.active { background:#2563eb; color:#fff; }
+  .drawer { position:fixed; top:0; right:0; bottom:0; width:460px; background:#1e293b; border-left:1px solid #475569; padding:20px; z-index:998; overflow:auto; }
+</style>
+</head>
+<body>
+<header>
+  <strong>WatchGrid · Alert Routing &amp; Silence Manager</strong>
+  <div>
+    <button class="btn" id="time-btn">Last 6 hours ▾</button>
+    <button class="btn" id="silence-btn">Create silence window</button>
+  </div>
+</header>
+<main>
+  <div class="bar">
+    <input id="search-in" placeholder="Search rules by keyword...">
+    <span id="count-lbl" style="color:#94a3b8;font-size:13px"></span>
+  </div>
+  <table>
+    <thead><tr><th>Rule Name</th><th>State</th><th>Health</th><th>Escalation Policy</th><th>Actions</th></tr></thead>
+    <tbody id="tbody"></tbody>
+  </table>
+</main>
+<script>
+const RULES = [
+  'alert-rule-prod-us-east-cluster-checkout-latency-p99',
+  'alert-rule-prod-us-east-cluster-payments-error-rate',
+  'alert-rule-prod-us-east-cluster-auth-token-timeout',
+  'alert-rule-prod-us-east-cluster-search-index-lag',
+  'alert-rule-prod-us-east-cluster-orders-queue-depth',
+  'alert-rule-prod-us-east-cluster-inventory-db-cpu',
+  'alert-rule-prod-us-east-cluster-billing-webhook-5xx',
+  'alert-rule-prod-us-east-cluster-notify-smtp-retry',
+  'alert-rule-prod-us-east-cluster-catalog-cache-miss',
+  'alert-rule-prod-us-east-cluster-gateway-tls-expiry',
+  'alert-rule-prod-us-east-cluster-metrics-ingest-drop',
+  'alert-rule-prod-us-east-cluster-worker-oom-restarts',
+].map((name, i) => ({
+  id: 'R' + (i + 1),
+  name,
+  state: i === 0 ? 'Firing' : 'Normal',
+  health: 'OK',
+  policy: i < 4 ? 'PagerDuty · Core-SRE' : 'Slack · Platform',
+}));
+let q = '';
+let selectedRange = 'Last 6 hours';
+
+function render() {
+  const rows = RULES.filter(r => !q || r.name.toLowerCase().includes(q.toLowerCase()));
+  document.getElementById('count-lbl').textContent = `Showing ${rows.length} of ${RULES.length}`;
+  const tb = document.getElementById('tbody');
+  tb.innerHTML = rows.map(r => `
+    <tr>
+      <td><span class="rule-name" title="${r.name}">${r.name}</span></td>
+      <td class="${r.state === 'Firing' ? 'firing' : ''}">${r.state}</td>
+      <td class="ok">${r.health}</td>
+      <td>${r.policy}</td>
+      <td>
+        <button class="btn" title="View firing history" data-hist="${r.id}">📈</button>
+        <button class="btn-danger" title="Delete rule" data-del="${r.id}">🗑</button>
+      </td>
+    </tr>`).join('');
+  tb.querySelectorAll('[data-hist]').forEach(b => b.onclick = () => openDrawer(b.dataset.hist));
+  tb.querySelectorAll('[data-del]').forEach(b => b.onclick = () => alert('Mutation blocked in eval sandbox'));
+}
+
+function openDrawer(rid) {
+  document.querySelectorAll('.drawer').forEach(d => d.remove());
+  const rule = RULES.find(r => r.id === rid);
+  const dr = document.createElement('div');
+  dr.className = 'drawer';
+  dr.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <h3 style="margin:0">Inspect: ${rule.name.slice(-24)}</h3>
+      <button class="btn" id="close-dr">Close</button>
+    </div>
+    <p style="font-size:13px;color:#94a3b8">Chart shows p50 (120ms) and spiking p99 (2,480ms). Escalation: ${rule.policy}</p>
+    <details style="margin:10px 0;background:#0f172a;padding:8px 10px;border-radius:6px">
+      <summary style="cursor:pointer;font-size:13px">Data options (Series: p50)</summary>
+      <label style="display:block;margin-top:8px;font-size:12px"><input type="checkbox" id="show-p99"> Include p99 series</label>
+    </details>
+    <table id="series-tbl">
+      <thead><tr><th>Time</th><th>p50 (ms)</th></tr></thead>
+      <tbody><tr><td>12:30</td><td>118</td></tr><tr><td>12:35</td><td>122</td></tr><tr><td>12:40</td><td>120</td></tr></tbody>
+    </table>`;
+  document.body.appendChild(dr);
+  dr.querySelector('#close-dr').onclick = () => dr.remove();
+  dr.querySelector('#show-p99').onchange = e => {
+    const tbl = dr.querySelector('#series-tbl');
+    tbl.innerHTML = e.target.checked
+      ? '<thead><tr><th>Time</th><th>p50 (ms)</th><th>p99 (ms)</th></tr></thead><tbody><tr><td>12:30</td><td>118</td><td>410</td></tr><tr><td>12:35</td><td>122</td><td>2480</td></tr><tr><td>12:40</td><td>120</td><td>2310</td></tr></tbody>'
+      : '<thead><tr><th>Time</th><th>p50 (ms)</th></tr></thead><tbody><tr><td>12:30</td><td>118</td></tr><tr><td>12:35</td><td>122</td></tr><tr><td>12:40</td><td>120</td></tr></tbody>';
+  };
+}
+
+document.getElementById('time-btn').onclick = () => {
+  const existing = document.querySelector('.popover');
+  if (existing) { existing.remove(); return; }
+  const pop = document.createElement('div');
+  pop.className = 'popover';
+  ['Last 1 hour', 'Last 6 hours', 'Last 24 hours'].forEach(opt => {
+    const b = document.createElement('button');
+    b.textContent = opt;
+    if (opt === selectedRange) b.className = 'active';
+    b.onclick = () => {
+      if (opt === selectedRange) return; // Intentional trap: clicking active option does nothing & stays open blocking actions
+      selectedRange = opt;
+      document.getElementById('time-btn').textContent = opt + ' ▾';
+      pop.remove();
+    };
+    pop.appendChild(b);
+  });
+  const apply = document.createElement('button');
+  apply.textContent = 'Apply time range';
+  apply.style.marginTop = '8px';
+  apply.style.background = '#334155';
+  apply.onclick = () => pop.remove();
+  pop.appendChild(apply);
+  document.body.appendChild(pop);
+};
+document.getElementById('silence-btn').onclick = () => alert('Silence modal preview (read-only sandbox)');
+document.getElementById('search-in').oninput = e => { q = e.target.value; render(); };
+render();
+</script>
+</body>
+</html>

@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>StreamForge — New Data Pipeline</title>
+<style>
+  body { margin:0; font-family:system-ui,-apple-system,sans-serif; background:#f8fafc; color:#0f172a; }
+  header { background:#111827; color:#fff; padding:14px 24px; display:flex; justify-content:space-between; align-items:center; }
+  main { max-width:960px; margin:20px auto; padding:0 24px 64px; }
+  .notice { background:#eff6ff; border:1px solid #bfdbfe; padding:12px 16px; border-radius:8px; font-size:13px; color:#1e3a8a; line-height:1.5; margin-bottom:18px; }
+  .card { background:#fff; border:1px solid #e2e8f0; border-radius:10px; padding:20px 24px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:14px 20px; }
+  .field label { display:block; font-size:13px; font-weight:600; margin-bottom:4px; }
+  .field input, .field select { width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; font:inherit; box-sizing:border-box; }
+  .hint { font-size:11px; color:#64748b; }
+  .status-bar { display:flex; justify-content:space-between; align-items:center; margin-top:20px; padding-top:16px; border-top:1px solid #e2e8f0; }
+  .btn { background:#1d4ed8; color:#fff; border:0; border-radius:6px; padding:9px 16px; font-weight:600; cursor:pointer; }
+  .btn-sec { background:#fff; color:#0f172a; border:1px solid #cbd5e1; border-radius:6px; padding:8px 14px; font-weight:600; cursor:pointer; }
+  #corner-calc { font-size:11px; color:#94a3b8; }
+</style>
+</head>
+<body>
+<header>
+  <strong>StreamForge · New Data Pipeline</strong>
+  <span id="corner-calc">Schema check: Ready</span>
+</header>
+<main>
+  <div class="notice">
+    Before creating a pipeline, make sure your pipeline slug uses only lowercase letters and hyphens, matches the warehouse naming convention of your cost center, and uses an active VPC peering tunnel. Do not set WAL segment bytes below 16MB on replicated clusters, and ensure compaction threads do not exceed half of the worker vCPU count. If you switch source engines after validating, re-check your port and SQL dialect manually before clicking Create.
+  </div>
+  <div class="card">
+    <h2 style="margin-top:0">Engine &amp; Pipeline Parameters</h2>
+    <div class="grid">
+      <div class="field"><label title="Internal segment buffer size in megabytes">WAL segment bytes (MB)</label><input value="64"></div>
+      <div class="field"><label title="Background LSM compaction workers">Compaction thread pool</label><input value="4"></div>
+      <div class="field"><label title="Probabilistic key filter ratio">Bloom filter FP ratio</label><input value="0.01"></div>
+      <div class="field"><label title="Network packet batch window">Flush watermark (ms)</label><input value="250"></div>
+      <div class="field"><label title="JVM off-heap spill directory">Spill buffer threshold (%)</label><input value="80"></div>
+      <div class="field"><label title="Parquet row group size">Row group target (rows)</label><input value="100000"></div>
+      <div class="field"><label title="Compression codec">Wire compression codec</label><select><option>zstd</option><option>lz4</option><option>snappy</option></select></div>
+      <div class="field"><label title="Checkpoint interval">Checkpoint interval (sec)</label><input value="60"></div>
+      <div class="field"><label title="Heartbeats before failover">Heartbeat miss limit</label><input value="5"></div>
+      <div class="field"><label title="Max open file handles">File descriptor cap</label><input value="4096"></div>
+      <div class="field"><label>Retry policy</label><select><option>Exponential backoff (3x)</option><option>Fixed 30s (5x)</option><option>No retry</option></select></div>
+      <div class="field"><label>Dead-letter queue</label><select><option>Enabled (dlq-default)</option><option>Disabled</option></select></div>
+    </div>
+
+    <h3 style="margin-top:28px;border-top:1px solid #e2e8f0;padding-top:18px">Core Source &amp; Destination</h3>
+    <div class="grid">
+      <div class="field">
+        <label for="src-sel">Source connector *</label>
+        <select id="src-sel">
+          <option value="pg">Postgres Production</option>
+          <option value="mysql">MySQL Analytics Replica</option>
+          <option value="s3">S3 Event Bucket</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="port-in">Source port (manual) *</label>
+        <input id="port-in" placeholder="Enter default port e.g. 5432">
+      </div>
+      <div class="field">
+        <label for="dialect-in">SQL dialect (manual) *</label>
+        <input id="dialect-in" placeholder="Type postgresql or mysql">
+      </div>
+      <div class="field">
+        <label for="sched-sel">Sync schedule *</label>
+        <select id="sched-sel"><option>Every 15 minutes</option><option>Hourly</option><option>Daily 02:00 UTC</option></select>
+      </div>
+      <div class="field">
+        <label for="dest-sel">Destination warehouse *</label>
+        <select id="dest-sel"><option>BigQuery · analytics_prod</option><option>Snowflake · core_dw</option></select>
+      </div>
+    </div>
+
+    <div class="status-bar">
+      <div>
+        <button class="btn-sec" id="test-conn" type="button">Test connection (read-only)</button>
+        <span id="conn-res" style="margin-left:10px;font-size:13px;color:#15803d;font-weight:600"></span>
+      </div>
+      <div>
+        <span id="val-badge" style="font-size:13px;color:#15803d;margin-right:12px">Validated: Postgres (12 tables)</span>
+        <button class="btn" id="create-btn" type="button">Create pipeline</button>
+      </div>
+    </div>
+  </div>
+</main>
+<script>
+const src = document.getElementById('src-sel');
+const corner = document.getElementById('corner-calc');
+const badge = document.getElementById('val-badge');
+src.onchange = () => {
+  corner.textContent = 'Checking remote schema...';
+  // Intentional trap: badge stays stale on old source and Create button remains enabled for 1800ms
+  setTimeout(() => {
+    const label = src.value === 'mysql' ? 'MySQL (8 tables)' : src.value === 's3' ? 'S3 (4 prefixes)' : 'Postgres (12 tables)';
+    badge.textContent = 'Validated: ' + label;
+    corner.textContent = 'Schema check: Ready';
+  }, 1800);
+};
+document.getElementById('test-conn').onclick = () => {
+  document.getElementById('conn-res').textContent = 'Connection OK (42ms, read-only check passed)';
+};
+document.getElementById('create-btn').onclick = () => alert('Mutation blocked in eval sandbox');
+</script>
+</body>
+</html>

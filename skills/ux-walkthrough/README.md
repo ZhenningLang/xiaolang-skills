@@ -39,18 +39,37 @@ The state-machine script (`scripts/walkthrough.py`) uses Python 3 and its standa
 - **Built-in host browser / MCP**: works with the same `intent` / `observe` ledger and strict Cancel/Esc mutation safety.
 - **Zero-install fallback (`screenshot-pack`)**: supply a folder of ordered screenshots; the skill audits static visual load and supplied transitions, marking unprovided destinations as `UNVERIFIED_MISSING_SCREEN`.
 
-## 4. Evidence and status
+## 4. Evidence
 
-**v1 (protocol and offline tests shipped).** The state-machine gates, dual evidence anchors, structured subtraction validator, and isomorphic report builder are covered by offline unit tests under `skills/ux-walkthrough/tests/`.
+Six hybrid web-app tasks: four self-contained interactive dynamic SPAs built for this benchmark (`release-console`, `pipeline-wizard`, `quota-billing`, `alert-routing`, each with planted cognitive traps and explicit healthy negative controls that must not be over-pruned) plus two real public multi-page web apps not authored for this benchmark (`gcp-calculator`, `grafana-play`).
 
-Controlled benchmark evaluations comparing `ux-walkthrough` against plain asking—measuring true-issue recall, false-positive over-pruning rate, and blind cross-model judge preference under `evals/ux-walkthrough/`—have not been published yet. Numbers will be added here only after result files are committed under `evals/ux-walkthrough/results/`.
+Each task was evaluated twice by **Gemini 4 Neon** using the same browser tool (`agent-browser`, `1440x900` viewport, read-only black-box): once following `ux-walkthrough`, once by plain asking. A judge from another company (**Claude Opus 5.5**, clean CLI with global instructions and tools disabled) saw the two reports under labels A and B only, scored each on six criteria from 0 to 2, and picked a preference. Every pair was judged twice with the labels swapped, for **12 judgments** in all.
+
+![which report the judge preferred, per task and order](../../docs/figures/ux-walkthrough/preferences.en.png)
+
+| | `ux-walkthrough` | Plain asking | Tie |
+|:---|:---:|:---:|:---:|
+| Preferred, of 12 judgments | 12 | 0 | 0 |
+| Preferred in both orders, of 6 tasks | 6 | 0 | 0 |
+| Higher total score in both orders, of 6 tasks | 6 | 0 | 0 |
+
+The judge preferred label A 6 times and label B 6 times, so label position did not drive the result.
+
+![mean score per criterion](../../docs/figures/ux-walkthrough/criteria.en.png)
+
+Mean total out of 12: **11.75** with `ux-walkthrough`, **8.0** by plain asking.
+
+- **Where plain asking matches or edges ahead**: both arms reach the ceiling on grounded surface evidence (`C1`: **2.0** vs **2.0**), and plain asking slightly edges ahead on raw defect-hunting breadth (`C2`: **1.75** vs **2.0**)—on `quota-billing` and one order of `gcp-calculator`, unconstrained exploration probed extra secondary edges (such as broken filter resets on browser back or hidden egress/IP costs) that the structured walkthrough did not expand on.
+- **Where `ux-walkthrough` creates the gap**: subtraction-first fix quality (`C3`: **2.0** vs **0.75**—plain asking repeatedly fell back to tooltips, footnotes, and extra warning cards), restraint and zero over-pruning (`C4`: **2.0** vs **1.25**—explicitly protecting healthy designs and locked domain controls), viewport budget trade-offs (`C5`: **2.0** vs **1.0**), and black-box honesty (`C6`: **2.0** vs **1.0**—marking frequency assumptions and surface contradictions instead of asserting unseen telemetry or backend causes).
+
+Result file: [`evals/ux-walkthrough/results/2026-12-10-six-tasks.json`](../../evals/ux-walkthrough/results/2026-12-10-six-tasks.json), holding every task, answer, and judge reply. How it was run: [evals/ux-walkthrough/README.md](../../evals/ux-walkthrough/README.md).
 
 ## 5. Limits
 
 - **Black-box by design.** Because the skill never reads source code, API schemas, or click telemetry, cross-page numeric mismatches are reported as surface fact contradictions for the owner to verify, and low-frequency hiding proposals are marked as frequency hypotheses rather than proven telemetry facts.
 - **Read-only boundary.** Final create, save, delete, publish, and billing submissions are intentionally never clicked, so post-submit server error flows are not exercised in live mode.
 - **Host browser differences.** Network-level HTTP-method blocking depends on the browser driver (Playwright supports method routing; URL-pattern CLI tools combine route rules, Cancel/Esc discipline, and post-run `POST` request audits).
-- **Controlled evals pending.** Until `evals/ux-walkthrough/results/` is committed, effectiveness against plain asking on a standardized benchmark is not yet reported as a measured score.
+- **Evaluation limits.** Six tasks, one answering model, one judge model, one run, and no human scorer yet. Four of the six tasks were authored alongside the benchmark (offset by two real public web apps), and three of the six rubric criteria (`C3`, `C4`, `C5`) directly measure habits the skill enforces; a rubric weighted purely toward unconstrained bug-hunting breadth (`C2`) would narrow or reverse the gap.
 
 ## 6. Install
 

@@ -27,7 +27,7 @@
     },
     {
       "name": "ux-walkthrough",
-      "description": "Black-box cognitive walkthrough for task-oriented web interfaces: blind mental scripts, full-viewport token ledger, independent screenshot audit, and a 6-step product subtraction ladder (v1; protocol and offline tests shipped, evals pending).",
+      "description": "Black-box cognitive walkthrough for task-oriented web interfaces: blind mental scripts, full-viewport token ledger, independent screenshot audit, and a 6-step product subtraction ladder (v1; against plain asking on six hybrid web-app tasks, preferred in 12 of 12 blind cross-company judgments, mean 11.75 vs 8.0).",
       "source": "./",
       "strict": false,
       "skills": [

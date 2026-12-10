@@ -1,0 +1,150 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "usermeta": {
+    "fig": {
+      "content": "data",
+      "style": "cool-clean",
+      "candidates": [
+        "cool-clean"
+      ],
+      "why": "cells and bars read directly from the evaluation result file",
+      "surface": "repo-doc"
+    },
+    "source": "evals/ux-walkthrough/results/2026-12-10-six-tasks.json"
+  },
+  "title": "Mean score per criterion (0 to 2), 12 judgments",
+  "data": {
+    "values": [
+      {
+        "criterion": "C1 grounded evidence",
+        "answer": "ux-walkthrough",
+        "score": 2.0
+      },
+      {
+        "criterion": "C1 grounded evidence",
+        "answer": "plain asking",
+        "score": 2.0
+      },
+      {
+        "criterion": "C2 defect coverage",
+        "answer": "ux-walkthrough",
+        "score": 1.75
+      },
+      {
+        "criterion": "C2 defect coverage",
+        "answer": "plain asking",
+        "score": 2.0
+      },
+      {
+        "criterion": "C3 subtraction-first fixes",
+        "answer": "ux-walkthrough",
+        "score": 2.0
+      },
+      {
+        "criterion": "C3 subtraction-first fixes",
+        "answer": "plain asking",
+        "score": 0.75
+      },
+      {
+        "criterion": "C4 restraint / no over-pruning",
+        "answer": "ux-walkthrough",
+        "score": 2.0
+      },
+      {
+        "criterion": "C4 restraint / no over-pruning",
+        "answer": "plain asking",
+        "score": 1.25
+      },
+      {
+        "criterion": "C5 viewport budget",
+        "answer": "ux-walkthrough",
+        "score": 2.0
+      },
+      {
+        "criterion": "C5 viewport budget",
+        "answer": "plain asking",
+        "score": 1.0
+      },
+      {
+        "criterion": "C6 black-box honesty",
+        "answer": "ux-walkthrough",
+        "score": 2.0
+      },
+      {
+        "criterion": "C6 black-box honesty",
+        "answer": "plain asking",
+        "score": 1.0
+      }
+    ]
+  },
+  "width": 320,
+  "height": {
+    "step": 14
+  },
+  "mark": {
+    "type": "bar"
+  },
+  "encoding": {
+    "y": {
+      "field": "criterion",
+      "type": "nominal",
+      "title": null,
+      "sort": [
+        "C1 grounded evidence",
+        "C2 defect coverage",
+        "C3 subtraction-first fixes",
+        "C4 restraint / no over-pruning",
+        "C5 viewport budget",
+        "C6 black-box honesty"
+      ],
+      "axis": {
+        "labelLimit": 300
+      }
+    },
+    "yOffset": {
+      "field": "answer",
+      "sort": [
+        "ux-walkthrough",
+        "plain asking"
+      ]
+    },
+    "x": {
+      "field": "score",
+      "type": "quantitative",
+      "title": "Mean score",
+      "scale": {
+        "domain": [
+          0,
+          2
+        ]
+      },
+      "axis": {
+        "values": [
+          0,
+          0.5,
+          1,
+          1.5,
+          2
+        ]
+      }
+    },
+    "color": {
+      "field": "answer",
+      "type": "nominal",
+      "title": "Report",
+      "scale": {
+        "domain": [
+          "ux-walkthrough",
+          "plain asking"
+        ],
+        "range": [
+          "#5b8def",
+          "#f2a65a"
+        ]
+      },
+      "legend": {
+        "orient": "bottom"
+      }
+    }
+  }
+}
