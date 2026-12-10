@@ -218,8 +218,14 @@ def cmd_init(args: argparse.Namespace) -> int:
 
     for u in urls:
         parsed = urlparse(u)
-        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-            return fail(f"invalid http(s) URL: {u!r}")
+        if parsed.scheme in {"http", "https"}:
+            if not parsed.netloc:
+                return fail(f"invalid http(s) URL: {u!r}")
+        elif parsed.scheme == "file":
+            if not parsed.path:
+                return fail(f"invalid file:// URL: {u!r}")
+        else:
+            return fail(f"invalid URL scheme (expected http, https, or file): {u!r}")
 
     roles_in = cfg.get("roles")
     if not isinstance(roles_in, list) or not (1 <= len(roles_in) <= 4):
@@ -294,6 +300,7 @@ def cmd_init(args: argparse.Namespace) -> int:
         "screenshot_pack": shot_pack,
         "locked_rules": [str(x).strip() for x in cfg.get("locked_rules", []) if str(x).strip()],
         "forbidden_actions": [str(x).strip() for x in cfg.get("forbidden_actions", []) if str(x).strip()],
+        "sample_notes": str(cfg.get("sample_notes", "")).strip(),
         "shared_account": shared_account,
         "execution_mode": exec_mode,
         "isolation_level": isolation,
@@ -532,6 +539,8 @@ def build_walkthrough_prompt(run_dir: Path, state: dict, rid: str) -> str:
         if state["sample_mode"] == "single"
         else "Multi-sample mode: inspect at least 2 concrete instances/dashboards when available."
     )
+    extra_notes = state.get("sample_notes", "").strip()
+    extra_notes_block = f"Post-lock walkthrough & demo-scenario notes:\n{extra_notes}\n" if extra_notes else ""
     return (
         f"You are a fresh, isolated black-box walkthrough agent for role '{rid}' ({role['name']}).\n"
         "NEVER read any target source code, git repository, JS bundle, or user auth/cookie file.\n"
@@ -541,6 +550,7 @@ def build_walkthrough_prompt(run_dir: Path, state: dict, rid: str) -> str:
         f"Profile slot: {role['profile_slot'] or '(default guest / assigned session)'}\n"
         f"Locked mental script (read first): {rdir / 'mental_script.json'}\n"
         f"Sample rule: {sample_note}\n"
+        f"{extra_notes_block}"
         f"Team-locked business rules (evaluate clarity, do not attack the rule itself):\n{rules_block}\n"
         f"Read-only mutation boundaries (open modals to inspect defaults, ALWAYS Cancel/Esc before final submit):\n{forbid_block}\n\n"
         "Step protocol (1 step = 1 semantic user sub-goal; always pipe JSON via stdin so '$' is never expanded):\n"
@@ -1296,6 +1306,91 @@ def cmd_build_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_audit_prompt(args: argparse.Namespace) -> int:
+    run_dir = Path(args.dir).resolve()
+    state = load_json(run_dir / "state.json")
+    script_path = Path(__file__).resolve()
+    skill_dir = script_path.parents[1]
+    role_lines = []
+    for rid in state["role_order"]:
+        rdir = role_dir(run_dir, rid)
+        r = state["roles"][rid]
+        role_lines.append(
+            f"- role `{rid}` ({r['name']}, status={r['status']}, steps={r['step_count']}, friction={r['friction_count']}):\n"
+            f"  - mental script: {rdir / 'mental_script.json'}\n"
+            f"  - trace ledger: {rdir / 'trace.jsonl'}\n"
+            f"  - static screens: {rdir / 'screens.json'}\n"
+            f"  - screenshots dir: {rdir / 'shots'}"
+        )
+    multi_role_note = (
+        "When multiple roles share a step_id like S01, set `role` on each finding or use `evidence_id: \"<role>:S01\"`."
+        if len(state["role_order"]) > 1
+        else "Bind `evidence_id` to an exact `step_id` in trace.jsonl or `screen_id` in screens.json."
+    )
+    lang_line = "Write all report strings in Chinese (zh)." if state["lang"] == "zh" else "Write all report strings in English (en)."
+    findings_out = run_dir / "audit" / "findings.json"
+    prompt = (
+        "You are the Stage 3 independent screenshot auditor for `ux-walkthrough`.\n"
+        "NEVER read any target application source code, git history, or JS bundles.\n"
+        f"{lang_line}\n\n"
+        "Read these two reference guides first:\n"
+        f"- {skill_dir / 'references' / 'design-lenses.md'}\n"
+        f"- {skill_dir / 'references' / 'simplicity-playbook.md'}\n\n"
+        f"Run directory: {run_dir}\n"
+        f"Run state: {run_dir / 'state.json'}\n"
+        "Completed role artifacts:\n"
+        + "\n".join(role_lines)
+        + "\n\nTasks:\n"
+        "1. Inspect the full-viewport PNG screenshots (all friction steps plus a sample of claimed 0-friction steps) "
+        "against `trace.jsonl` to catch softened self-reports (`audit_overrides`).\n"
+        "2. Explicitly protect effortless 0-friction flows and essential capabilities in `preserved_good_designs`.\n"
+        f"3. Write `{findings_out}` matching this exact JSON schema ({multi_role_note}):\n"
+        "```json\n"
+        "{\n"
+        '  "audit_overrides": [{"step_id": "oncall:S05", "reason": "Screenshot shows ..."}],\n'
+        '  "preserved_good_designs": [{"area": "...", "why_keep": "..."}],\n'
+        '  "findings": [\n'
+        "    {\n"
+        '      "id": "F01",\n'
+        '      "title": "Short specific title",\n'
+        '      "severity": "high|medium|low",\n'
+        '      "role": "<role-id>",\n'
+        '      "evidence_type": "step|screen",\n'
+        '      "evidence_id": "S01 or SCR01",\n'
+        '      "verbatim_quote": "Exact visible UI text (required for screen findings)",\n'
+        '      "cognitive_mechanism": "e.g. Preattentive collapse / Banner blindness / Working memory overload",\n'
+        '      "what_user_experienced": "Expected vs actual and why it caused friction",\n'
+        '      "action_type": "delete_noise|combine|hide_advanced|displace_to_system|rearrange_to_hand|rename_or_constrain|exception_inline_cue",\n'
+        '      "fix_proposal": "Structural subtraction fix (no standalone tooltip/explanation patches)",\n'
+        '      "promotes_to_primary_viewport": false,\n'
+        '      "fills_missing_state": false,\n'
+        '      "replaces_or_demotes": "Required when promotes_to_primary_viewport=true and fills_missing_state=false",\n'
+        '      "exception_justification": "Required only for exception_inline_cue",\n'
+        '      "honesty_tag": "Required frequency hypothesis tag on hide_advanced; Surface Fact Contradiction on numeric clashes",\n'
+        '      "pin": {"x_pct": 50.0, "y_pct": 25.0}\n'
+        "    }\n"
+        "  ],\n"
+        '  "attention_cards": [\n'
+        "    {\n"
+        '      "page": "Screen name",\n'
+        '      "core_question": "Single core question this screen answers",\n'
+        '      "after_top_focal_points": ["Focal 1", "Focal 2", "Focal 3"],\n'
+        '      "dispositions": [{"element": "...", "action": "Keep|Delete|Combine|Hide|Displace|Rearrange", "destination": "..."}]\n'
+        "    }\n"
+        "  ]\n"
+        "}\n"
+        "```\n"
+        "4. Validate with Gate 5:\n"
+        f"   python3 {script_path} check-findings --dir {run_dir} --findings {findings_out}\n"
+        "   If validation fails, revise once with screenshot context and rerun (on a second failure, run with --accept-unvalidated).\n"
+    )
+    out = run_dir / "audit" / "audit_prompt.txt"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(prompt, encoding="utf-8")
+    print(json.dumps({"ok": True, "audit_prompt": str(out)}, ensure_ascii=False))
+    return 0
+
+
 def cmd_status(args: argparse.Namespace) -> int:
     run_dir = Path(args.dir).resolve()
     state = load_json(run_dir / "state.json")
@@ -1398,6 +1493,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_scr.add_argument("--verbatim-quote", default=None)
     p_scr.add_argument("--kind", default="static_observation")
     p_scr.set_defaults(func=cmd_register_screen)
+
+    p_ap = sub.add_parser("audit-prompt")
+    p_ap.add_argument("--dir", required=True)
+    p_ap.set_defaults(func=cmd_audit_prompt)
 
     p_chk = sub.add_parser("check-findings")
     p_chk.add_argument("--dir", required=True)

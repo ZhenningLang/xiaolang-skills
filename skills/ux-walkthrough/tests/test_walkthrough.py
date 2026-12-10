@@ -498,6 +498,50 @@ class WalkthroughTest(unittest.TestCase):
         self.assertEqual(o1.returncode, 0, o1.stderr)
         self.assertEqual(json.loads(o1.stdout)["status"], "blocked")
 
+    def test_v11_file_url_sample_notes_isolation_and_audit_prompt(self) -> None:
+        # Invalid scheme still rejected
+        bad = self.run_cli(
+            "init", "--dir", str(self.run_dir), "--json", "-",
+            stdin_data=self.base_init_cfg(urls=["ftp://example.test/proto.html"]),
+        )
+        self.assertNotEqual(bad.returncode, 0)
+
+        # file:// prototype URL + Stage-2B-only sample_notes accepted
+        secret_demo_hint = "Switch prototype preview toggle to Legacy Fallback and Pool Error"
+        cfg = self.base_init_cfg(
+            urls=["file:///tmp/demo-proto.html"],
+            sample_notes=secret_demo_hint,
+        )
+        self.assertEqual(self.run_cli("init", "--dir", str(self.run_dir), "--json", "-", stdin_data=cfg).returncode, 0)
+        self.assertEqual(self.run_cli("confirm-setup", "--dir", str(self.run_dir), "--json", "-", stdin_data={}).returncode, 0)
+
+        bp = self.run_cli("blind-prompt", "--dir", str(self.run_dir), "--role", "eng")
+        self.assertEqual(bp.returncode, 0, bp.stderr)
+        bp_text = Path(json.loads(bp.stdout)["blind_prompt"]).read_text(encoding="utf-8")
+        self.assertNotIn("demo-proto.html", bp_text)
+        self.assertNotIn(secret_demo_hint, bp_text)
+
+        lk = self.run_cli(
+            "lock-script", "--dir", str(self.run_dir), "--role", "eng", "--json", "-",
+            stdin_data={
+                "prior_familiar_tools": ["Grafana"],
+                "expected_first_move": "Scan main status cards",
+                "expected_steps": [{"step": 1, "action": "Check capacity", "expect_next_at": "Main panel"}],
+                "self_rescue_habit": "Check top tabs",
+            },
+        )
+        self.assertEqual(lk.returncode, 0, lk.stderr)
+        wt_text = Path(json.loads(lk.stdout)["walkthrough_prompt"]).read_text(encoding="utf-8")
+        self.assertIn("file:///tmp/demo-proto.html", wt_text)
+        self.assertIn(secret_demo_hint, wt_text)
+
+        ap = self.run_cli("audit-prompt", "--dir", str(self.run_dir))
+        self.assertEqual(ap.returncode, 0, ap.stderr)
+        ap_text = Path(json.loads(ap.stdout)["audit_prompt"]).read_text(encoding="utf-8")
+        self.assertIn("attention_cards", ap_text)
+        self.assertIn("preserved_good_designs", ap_text)
+        self.assertIn("check-findings", ap_text)
+
 
 if __name__ == "__main__":
     unittest.main()
