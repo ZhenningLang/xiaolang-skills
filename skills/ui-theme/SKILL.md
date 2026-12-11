@@ -3,7 +3,7 @@ name: ui-theme
 description: "Use when scaffolding a new themed web page/app from scratch OR upgrading an existing web app using a reference showcase site (\"scaffold a dashboard styled like <url>\", \"make this UI look like <url>\", \"pick a design-system style\", \"fix flat charts, plain progress bars, and mismatched dark-mode surfaces\"). Separates an extendable showcase catalog from a dual-mode 5-stage workflow (asks Scaffold vs. Retrofit when unclear): audience-fit selection, 6-layer DNA extraction into DESIGN.md, clean scaffold or deterministic surface-ledger audit, layered implementation, and side-by-side visual verification. Not for read-only UX flow audits (use ux-walkthrough), backend architecture, or copywriting."
 license: MIT
 metadata:
-  version: "1.0"
+  version: "1.1"
 ---
 
 # UI Theme
@@ -42,15 +42,16 @@ Read both reference files next to this file before starting Stage 1.
    - **Mode A (`scaffold`)**: Initialize a brand-new themed page or app starter scaffold from scratch.
    - **Mode B (`retrofit`)**: Upgrade and transplant a design system onto an existing frontend codebase.
    - **Disambiguation rule**: If the user's intent is ambiguous (for example, "build a monitoring dashboard in style X" inside a workspace that already contains a web app, or a general request without stating whether it is greenfield or an existing repo), **explicitly ask the user first** whether they want to **initialize a new themed page/app scaffold** or **retrofit an existing website** before writing any files.
-2. **Match reference aesthetic to audience**:
+2. **Match ONE primary reference aesthetic to audience**:
    - Determine who opens the target app and what atmosphere earns their trust (for example: investor-facing AI lab vs. internal ops war-room vs. editorial publication vs. creative utility).
-   - **If the user already supplied a reference URL**: confirm the target mode/variant and surface polarity (`dark` vs. `light`, modern vs. classic).
-   - **If the user has not picked a reference yet**: read `references/showcase-catalog.md`, shortlist **3–5 distinct aesthetic families** that fit the product's audience (explicitly warning against tone mismatches), and let the user pick 1 primary reference (plus an optional secondary component reference for micro-interactions or charts) along with target surface polarity (`dark` or `light`).
-3. **Lock mode-specific scope**:
+   - **Single-primary-reference rule**: Always lock **exactly 1 primary visual reference site** to govern surface polarity, palette, corner geometry, and typographic skeleton. Never bundle two competing aesthetic references into one hybrid primary option (blending dilutes the silhouette and causes timid compromises). An optional secondary reference may only contribute specialized charts or micro-interactions.
+   - **If the user already supplied a reference URL**: confirm the target mode/variant and surface polarity (`dark`, `light`, or `dual` when both themes must stand on their own).
+   - **If the user has not picked a reference yet**: read `references/showcase-catalog.md`, shortlist **3–5 distinct aesthetic families** (each option naming 1 clear primary site, explicitly warning against tone mismatches), and let the user pick 1 primary reference plus surface polarity (`dark`, `light`, or `dual`).
+3. **Lock mode-specific scope & git branch hygiene**:
    - **For `scaffold`**: confirm target output directory, stack (`vite-react` Tailwind v4 TypeScript by default, single-page `html` when requested, or the workspace's existing framework if adding a fresh standalone app inside a monorepo), and the starter page's purpose & core sections.
-   - **For `retrofit`**: confirm frontend source directory and any explicitly excluded routes (such as standalone canvas/map pages that must keep their own layout).
+   - **For `retrofit`**: confirm frontend source directory, any explicitly excluded routes (such as standalone 3D canvas/map pages that must keep their own layout), and check `git branch --show-current` before editing — if the workspace sits on an unrelated active feature branch, warn the user or create a clean branch off `main` so theme changes are not mixed into unrelated commits.
 
-**Gate 1**: Do not generate a scaffold or edit target code until execution mode (`scaffold` vs. `retrofit`), reference site, target theme variant & polarity (`dark` or `light`), and mode-specific scope are agreed upon.
+**Gate 1**: Do not generate a scaffold or edit target code until execution mode (`scaffold` vs. `retrofit`), **1 primary reference site**, target theme polarity (`dark` / `light` / `dual`), and mode-specific scope are agreed upon.
 
 ### Stage 2: 6-Layer Reference DNA Extraction → `DESIGN.md`
 
@@ -63,9 +64,9 @@ Never guess a reference site's look from a single hex color or a vague memory. I
 5. **Telemetry Meters & Inline Progress**: discrete segmented LED gauges vs. thin rules vs. solid stepped tracks, plus semantic threshold palettes (for example nominal / warn / critical).
 6. **Alarms, Status & Motion Cadence**: flashing vs. steady tiers (only active critical alarms flash; warnings stay crisp and steady so they never compete with real emergencies), exact animation cadence, and mandatory `prefers-reduced-motion` fallback.
 
-Write or update `DESIGN.md` in the target project root (or new scaffold root; `ui_theme.py scaffold` allows a directory containing only `DESIGN.md` and preserves an existing `DESIGN.md` automatically without overwriting it).
+Write or update `DESIGN.md` in the target project root (or new scaffold root; `ui_theme.py scaffold` allows a directory containing only `DESIGN.md` and preserves an existing `DESIGN.md` automatically without overwriting it). For `retrofit` projects — especially apps that already have a decent existing theme — include an explicit **Visual Delta (Must-Demolish Old Motifs)** list naming the concrete old visual elements that MUST be replaced structurally (for example: retiring an old brand accent CTA fill, stripping `999px` pill chips/buttons, or replacing card-per-KPI wrapping with 1px hairline grids) so implementation does not degrade into timid hex nudging.
 
-**Gate 2**: `DESIGN.md` records all 6 layers (including polarity, explicit non-goals, and any excluded routes).
+**Gate 2**: `DESIGN.md` records all 6 layers plus polarity, explicit non-goals, any excluded routes, and (for `retrofit`) the Must-Demolish visual delta list.
 
 ### Stage 3: Mode-Specific Setup (Scaffold Init vs. Deterministic Surface Inventory)
 
@@ -89,11 +90,12 @@ Follow the branch locked in Gate 1:
        --src <scaffold-src-dir> \
        --reference "<reference-url-or-id>" \
        --mode scaffold \
-       --polarity <dark|light>
+       --polarity <dark|light|dual>
      ```
 
-- **Branch B (`retrofit` — Existing App Surface Inventory)**:
-  1. Before editing any UI component, run `scan` to inspect full file lists across all 9 buckets, then run `init` to create the completion ledger outside the target repository (for example `/tmp/ui-theme-<slug>`):
+- **Branch B (`retrofit` — Existing App Surface Inventory & Before Baseline)**:
+  1. Before editing any UI component, capture a **Before baseline screenshot** (`1440×900`) of the target app's main screen whenever a local preview is already runnable (saved inside `<run-dir>/before.png`), so Stage 5 can run a true 3-way Before/After/Reference comparison.
+  2. Run `scan` to inspect full file lists across all 9 buckets, then run `init` to create the completion ledger outside the target repository (for example `/tmp/ui-theme-<slug>`):
      ```bash
      python3 "$UT" scan <frontend-src-dir> [--exclude "<glob>"]
      python3 "$UT" init \
@@ -101,22 +103,22 @@ Follow the branch locked in Gate 1:
        --src <frontend-src-dir> \
        --reference "<reference-url-or-id>" \
        --mode retrofit \
-       --polarity <dark|light> \
+       --polarity <dark|light|dual> \
        [--exclude "<glob>"]
      ```
-  2. Review all **9 scanner buckets** produced by `scan`:
+  3. Review all **9 scanner buckets** produced by `scan`:
      - **4 ledger-tracked buckets** (written into `ledger.json` and enforced by Gate C):
        - `charts` (Bar / Line / Area / Pie / Radar / Scatter / ECharts components)
        - `progress_bars` (custom inline `style={{ width: ...% }}` hand-rolled bars)
        - `alarms_and_badges` (destructive/error/warning badges or light-pastel alert containers)
-       - `dark_invisible_strokes` (JSX `stroke="#0f172a"` or object/CSS `stroke: "#000"` — tracked and gated when `--polarity dark`)
+       - `dark_invisible_strokes` (JSX `stroke="#0f172a"` or object/CSS `stroke: "#000"` — tracked and hard-gated when `--polarity dark`; reported without false-blocking when `--polarity dual` or `light`)
      - **5 diagnostic buckets** (listed by `scan` and summarized in `baseline_counts`):
        - `pie_missing_stroke` (`<Pie>` tags missing an explicit `stroke=` attribute)
        - `light_mode_leaks` (hardcoded `bg-white`, `bg-slate-50`, `text-gray-900`, etc., including inside `.css`/`.scss`)
-       - `shape_conflicts` (`rounded-full`, `rounded-2xl`, `rounded-xl`)
+       - `shape_conflicts` (`rounded-full`, `rounded-2xl`, `rounded-xl`, plus plain CSS `border-radius: 999px` / `50%` / `>=16px` / pill CSS variables)
        - `layout_bloat_hints` (`<Card className="flex ...">` missing `flex-row` / `flex-col` direction — also enforced by Gate B)
        - `storage_and_i18n_traps` (`localStorage.getItem` reading persisted theme/lang/locale/mode keys)
-  3. During manual inspection alongside the scan, also note **unformatted multi-digit axes**, **missing locale keys**, and **information-density / layout defects** (such as giant empty status cards pushing primary charts below the fold) so they are fixed in Stage 4 & verified in Stage 5.
+  4. During manual inspection alongside the scan, also note **unformatted multi-digit axes**, **missing locale keys**, and **information-density / layout defects** (such as giant empty status cards pushing primary charts below the fold) so they are fixed in Stage 4 & verified in Stage 5.
 
 **Gate 3**:
 - For `scaffold`: the minimal starter skeleton compiles/boots cleanly with fonts and `DESIGN.md` in place, and `<run-dir>/ledger.json` is initialized.
@@ -160,7 +162,10 @@ Never ship a scaffold or visual overhaul unseen or verified only on empty states
      - multi-series overlapping curves and peak-highlighted bars;
      - high / mid / low fill-rate telemetry meters;
      - active flashing critical alarms next to steady warning and nominal indicators.
-2. Capture desktop (`1440×900`) and mobile (`390×844`) screenshots and compare them **side-by-side against the reference showcase screenshot** across all 6 DNA layers.
-3. Fix every visible gap (washed-out glow, stale theme cache, clipped tick labels, leftover flat bars, white pie borders, oversized empty cards) and re-capture before presenting results or shipping.
+2. **Capture & directly inspect screenshots (never trust text-only sub-agent reports)**:
+   - Capture desktop (`1440×900`) and mobile (`390×844`) screenshots across every active theme polarity (both dark and light when `--polarity dual`).
+   - **Mandatory direct inspection**: the orchestrating agent must visually inspect the captured PNG screenshots itself rather than trusting a browser sub-agent's text summary (`"looks good"` / `"completed"`), which frequently misses chart overlaps, clipped axes, or wrapped KPI numbers.
+   - Perform a **3-way Before / After / Reference comparison** (for `retrofit`) or **After / Reference comparison** (for `scaffold`) across all 6 DNA layers, plus the **5-Foot Squint Test**: if shrinking Before and After to thumbnail scale makes them look like the same old design with minor color nudges, **Gate 5 FAILS** — return to Stage 4 and execute the structural Must-Demolish list instead of tweaking hex values.
+3. Fix every visible gap (timid silhouette, overlapping charts, washed-out glow, stale theme cache, clipped tick labels, leftover flat bars or `999px` pill chips, white pie borders, oversized empty cards) and re-capture before presenting results or shipping.
 
-**Gate 5**: Side-by-side visual review confirms the target matches the reference's 6-layer DNA with zero console errors, zero clipped ticks, and zero unstyled interior surfaces.
+**Gate 5**: Direct visual inspection by the orchestrating agent confirms unmistakable generational alignment with the primary reference across all 6 DNA layers (passing the 5-Foot Squint Test against Before), with zero console errors, zero overlapping/clipped charts, and zero unstyled interior surfaces.

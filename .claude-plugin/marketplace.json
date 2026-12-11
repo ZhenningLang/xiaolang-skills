@@ -36,7 +36,7 @@
     },
     {
       "name": "ui-theme",
-      "description": "Reference-driven UI design-system workflow for scaffolding new themed web pages/apps or retrofitting existing ones: independently extendable showcase catalog, 6-layer DNA extraction into DESIGN.md, clean starter scaffold + deterministic surface-audit ledger for charts/meters/donuts/alarms, and side-by-side visual verification (v1; CLI unit-tested, blind evals not run yet).",
+      "description": "Reference-driven UI design-system workflow for scaffolding new themed web pages/apps or retrofitting existing ones: independently extendable showcase catalog, single-primary-reference 6-layer DNA + Must-Demolish list into DESIGN.md, clean starter scaffold + deterministic surface-audit ledger (Tailwind + plain CSS, dark/light/dual), and 3-way Before/After/Reference visual verification (v1.1; CLI unit-tested, blind evals not run yet).",
       "source": "./",
       "strict": false,
       "skills": [

@@ -23,5 +23,5 @@ Naive "make my app look like site X" prompts usually repaint the sidebar and car
 
 ## 3. Status & limits
 
-- **v1.0**: `scripts/ui_theme.py` is covered by unit tests (`python3 -m unittest discover -s skills/ui-theme/tests`). Cross-model blind evals against plain prompting have not been run yet.
+- **v1.1**: Hardened after first live retrofit trial — added single-primary-reference lock, explicit Must-Demolish visual delta list + Before baseline screenshot, 5-Foot Squint Test + mandatory main-agent PNG inspection, plain-CSS `999px` pill detection, and `--polarity dual` support. `scripts/ui_theme.py` is covered by unit tests (`python3 -m unittest discover -s skills/ui-theme/tests`); cross-model blind evals have not been run yet.
 - The scanner focuses on React/TypeScript/Tailwind/Recharts/ECharts patterns; projects using Canvas/WebGL chart renderers or custom CSS-in-JS abstractions may still require manual inspection alongside the ledger.

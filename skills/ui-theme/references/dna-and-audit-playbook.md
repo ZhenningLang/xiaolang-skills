@@ -13,6 +13,12 @@ A theme transplant fails when it only copies background and accent hex codes. Be
 | **5. Telemetry Meters & Inline Bars** | Discrete segmented LED cells, thin hairlines, or flat bars? Semantic threshold coloring (for example `>=80%` nominal, `40–79%` warn, `<40%` critical) vs. explicit hue for non-threshold ratios (such as budget spent)? | Plain Tailwind `bg-emerald-500` / `bg-violet-500` rounded-full strips surviving inside tables and KPI cards |
 | **6. Alarms, Status & Motion** | Which severity tiers flash vs. stay steady? Exact beat duration and ON/OFF colors? Does `prefers-reduced-motion: reduce` pause all flashing? | Static lifeless red text for critical incidents — or flashing warnings that drown out real emergencies |
 
+### Preventing the "Timid Micro-Tweak" Trap (Visual Delta / Must-Demolish List)
+When retrofitting an app that already looks reasonably clean (for example, an existing dark dashboard with its own brand teal, pill buttons, and rounded cards), merely nudging background hexes and fixing WCAG contrast ratios passes every automated check while leaving the user saying *"this looks no different from before"*. Before writing code, list at least 3 concrete **Must-Demolish Old Motifs** in `DESIGN.md`:
+- **Primary CTA & accent inversion**: explicitly retire the old brand accent on buttons/active tabs if the reference uses monochrome inversion or a different accent grammar.
+- **Corner & container geometry**: explicitly strip old `999px` / `rounded-full` pill buttons/chips and replace card-per-KPI wrapping with the reference's real framing (such as 1px hairline full-width grids or architectural sharp corners).
+- **Structural hierarchy**: move panel headers, table bands, and chart chrome onto the reference's layout rhythm rather than repainting old boxes in place.
+
 ---
 
 ## 2. Portable Technical Patterns (Hard-Won Guardrails)
@@ -49,12 +55,12 @@ When an existing app cannot render populated dashboards locally (blocked by remo
 - **Realistic edge-case fixtures**: seed the mock endpoints with multi-billion/multi-thousand numbers, 0% / 50% / 95% meters, multi-slice donuts, and at least one active critical alarm + warning + nominal state so real screens expose layout and typography bugs immediately.
 - **One-command ergonomics**: expose a single documented command (for example in `Makefile` or `package.json`) so future UI changes can be previewed in seconds.
 
-### Visual Comparison Checklist
-Before marking the restyle complete, place the reference screenshot next to your local preview screenshots (desktop `1440×900` and mobile `390×844`) and check every item:
+### Visual Comparison Checklist (Direct Inspection Required)
+Never pass Stage 5 on a sub-agent's text summary alone — the orchestrating agent must open and visually inspect every captured PNG (`1440×900` desktop and `390×844` mobile, across both modes if `--polarity dual`). Place the **Before baseline** (for retrofits), **After preview**, and **Reference screenshot** side-by-side and check every item:
 
-1. **First-glance atmosphere**: Does the page immediately read as the same visual family as the reference (not just "dark mode with one accent color")?
-2. **Interior charts**: Are real data curves, bars, and donuts rendered with the reference's stroke/fill/bloom/reticle grammar and zero clipped Y-axis ticks?
-3. **Inline progress bars & chips**: Are all hand-rolled width-percentage bars and status chips aligned with the theme's meter and corner-radius rules?
-4. **Alarms & states**: Do active critical alerts stand out immediately (with animation if the reference uses one) while warnings and nominal states stay calm and legible?
-5. **Typography & locale**: Are headings, mono numerals, and localized copy clean with zero leaked i18n keys (`foo.barBaz`) and zero mangled input/code casing?
-6. **Zero console/build regressions**: Zero browser console errors, zero failed assets/fonts, strict type-check + production build green, and excluded routes completely untouched.
+1. **5-Foot Squint / Generation-Gap Test**: Shrink Before and After to thumbnail size. Can you tell in one second that the product moved to a new design system — not just a slight hex tweak? If not, fail Gate 5 and execute the Must-Demolish list.
+2. **First-glance atmosphere & geometry**: Does the page immediately read as the same visual family as the reference (corner radii, border hairlines, primary CTA polarity, zero leftover `999px` pills)?
+3. **Interior charts & mobile overlap**: Are real data curves, bars, and donuts rendered with the reference's stroke/fill/bloom/reticle grammar, zero clipped Y-axis ticks, and zero vertical chart overlap or KPI wrapping at `390px`?
+4. **Inline progress bars & chips**: Are all hand-rolled width-percentage bars and status chips aligned with the theme's meter and corner-radius rules?
+5. **Alarms & states**: Do active critical alerts stand out immediately (with animation if the reference uses one) while warnings and nominal states stay calm and legible?
+6. **Typography, locale & clean health**: Are headings, mono numerals, and localized copy clean with zero leaked i18n keys (`foo.barBaz`), zero mangled input/code casing, zero browser console errors, zero failed assets/fonts, and excluded routes completely untouched?

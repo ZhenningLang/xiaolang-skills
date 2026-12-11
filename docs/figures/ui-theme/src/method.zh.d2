@@ -3,16 +3,16 @@ direction: down
 
 catalog: "独立数据层：references/showcase-catalog.md\n收录 8 大流派 50+ 个已验证在线风格样板站\n（可独立增删维护，无需改动 SKILL.md 主逻辑）" { class: store }
 
-s1: "Stage 1：模式分流、受众匹配与风格选型\n意图不明确先问用户：新建脚手架（scaffold）还是改造已有网站（retrofit）\n锁定参考站 URL、明暗极性（dark/light）与范围边界（Gate 1）" { class: decision }
+s1: "Stage 1：模式分流、受众匹配与单一主参考站锁定\n意图不明确先问用户：新建脚手架（scaffold）或已有改造（retrofit，并查 git 分支）\n锁定 1 个主参考站 URL、极性（dark/light/dual）与范围（Gate 1）" { class: decision }
 
-s2: "Stage 2：6 层活体视觉 DNA 提取 -> DESIGN.md\n实查参考站 DOM/CSS/动效：基底框线、后处理光晕、排版大小写、\n图表语法、分段遥测仪表条、分级报警节拍（Gate 2）" { class: changed }
+s2: "Stage 2：6 层活体 DNA 与「必拆旧元素清单」-> DESIGN.md\n实查参考站 6 层 DOM/CSS/动效，并明列必须拆除的旧视觉骨架\n（防保守微调：旧品牌按钮、999px 胶囊、圆角卡片堆砌）（Gate 2）" { class: changed }
 
 s3: "Stage 3：按模式初始化（Gate 3）" {
   class: lane
 
   scaf: "模式 A — 新建脚手架（ui_theme.py scaffold）\n生成干净 vite-react 或单页 html 底座\n自动保留 Stage 2 DESIGN.md 并 init --mode scaffold" { class: new }
 
-  retr: "模式 B — 已有网站改造（ui_theme.py scan + init）\n确定性扫描全站 9 大表面桶（图表/进度条/环图/告警/旧色等）\n4 类受管桶写入仓库外 ledger.json 建账" { class: core }
+  retr: "模式 B — 已有改造（Before 基线图 + scan + init）\n先截 1440x900 Before 基线图；扫描 9 大桶（含纯 CSS 999px 胶囊）\n受管桶写入仓库外 ledger.json 建账" { class: core }
 }
 
 s4: "Stage 4：分层改造与账本清零" {
@@ -28,7 +28,7 @@ s4: "Stage 4：分层改造与账本清零" {
   l3 -> chk
 }
 
-s5: "Stage 5：真实量级同屏实拍验收（Gate 5）\n本地缺数据或被登录拦截时，优先配好可复用本地 mock 预览入口\n1440x900 与 390x844 截图逐层对照参考站，修完偏差再交付" { class: new }
+s5: "Stage 5：三图对照实拍与「五步眯眼换代自检」（Gate 5）\n本地缺数据或被登录拦截时，优先配好可复用本地 mock 预览入口\n主 Agent 亲自目检 Before/After/Reference 截图（1440x900 & 390x844）" { class: new }
 
 catalog -> s1: "动态读取"
 s1 -> s2 { class: hero }

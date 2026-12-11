@@ -55,6 +55,10 @@ LIGHT_LEAK_RE = re.compile(
     r"\b(bg-white|bg-slate-50|bg-gray-50|bg-zinc-50|text-slate-900|text-gray-900|text-zinc-900)\b"
 )
 SHAPE_CONFLICT_RE = re.compile(r"\b(rounded-full|rounded-2xl|rounded-xl)\b")
+CSS_SHAPE_CONFLICT_RE = re.compile(
+    r"border-radius\s*:\s*(?:999\d*px|50%|1[6-9]px|[2-9]\d+px|var\(--[a-z0-9_-]*pill[a-z0-9_-]*\))",
+    re.IGNORECASE,
+)
 CARD_TAG_RE = re.compile(r"<Card\b(?P<body>(?:[^>{}]|\{[^{}]*\})*?)>", re.DOTALL)
 CLASSNAME_STRING_RE = re.compile(r"""className\s*=\s*(?:"([^"]*)"|'([^']*)')""")
 CLASSNAME_EXPR_RE = re.compile(r"className\s*=\s*\{([^{}]*)\}", re.DOTALL)
@@ -72,7 +76,7 @@ DARK_ONLY_TRACKED_BUCKETS = ("dark_invisible_strokes",)
 
 
 def _tracked_buckets(polarity: str) -> tuple[str, ...]:
-    if polarity == "light":
+    if polarity in ("light", "dual"):
         return BASE_TRACKED_BUCKETS
     return (*BASE_TRACKED_BUCKETS, *DARK_ONLY_TRACKED_BUCKETS)
 
@@ -192,6 +196,8 @@ def scan_source(src_dir: Path, excludes: list[str] | None = None) -> dict[str, A
                     buckets["dark_invisible_strokes"].append({"file": rel, "line": idx, "snippet": raw_snippet})
                 if LIGHT_LEAK_RE.search(line):
                     buckets["light_mode_leaks"].append({"file": rel, "line": idx, "snippet": raw_snippet})
+                if CSS_SHAPE_CONFLICT_RE.search(line):
+                    buckets["shape_conflicts"].append({"file": rel, "line": idx, "snippet": raw_snippet})
                 continue
 
             if CHART_RE.search(line):
@@ -204,7 +210,7 @@ def scan_source(src_dir: Path, excludes: list[str] | None = None) -> dict[str, A
                 buckets["dark_invisible_strokes"].append({"file": rel, "line": idx, "snippet": raw_snippet})
             if LIGHT_LEAK_RE.search(line):
                 buckets["light_mode_leaks"].append({"file": rel, "line": idx, "snippet": raw_snippet})
-            if SHAPE_CONFLICT_RE.search(line):
+            if SHAPE_CONFLICT_RE.search(line) or CSS_SHAPE_CONFLICT_RE.search(line):
                 buckets["shape_conflicts"].append({"file": rel, "line": idx, "snippet": raw_snippet})
             if STORAGE_TRAP_RE.search(line):
                 buckets["storage_and_i18n_traps"].append({"file": rel, "line": idx, "snippet": raw_snippet})
@@ -371,7 +377,9 @@ def _design_md_template(name: str, reference: str) -> str:
         f"# DESIGN.md — {name}\n\n"
         f"- **Primary Reference**: {reference}\n"
         "- **Target Mode / Variant**: <fill after Stage 2 inspection>\n"
-        "- **Explicit Non-Goals**: <motifs the reference avoids>\n\n"
+        "- **Surface Polarity**: <dark | light | dual>\n"
+        "- **Explicit Non-Goals**: <motifs the reference avoids>\n"
+        "- **Visual Delta (Must-Demolish Old Motifs)**: <old CTA hues, pill radii, card stacking to remove>\n\n"
         "## 1. Surface, Elevation & Framing\n\n"
         "<!-- Canvas, card, nested-card, hairline/border tokens -->\n\n"
         "## 2. Atmosphere & Post-Processing\n\n"
@@ -697,7 +705,8 @@ def cmd_check(args: argparse.Namespace) -> int:
             errors.append(f"unreadable source files skipped — {_format_sample(unreadable)}")
 
         # Gate A: No dark-on-dark invisible strokes left in non-exempt files (dark polarity only).
-        if polarity != "light":
+        # For dual themes, light mode legitimately uses dark ink strokes; report counts without false-blocking.
+        if polarity == "dark":
             bad_strokes = [
                 f"{item['file']}:{item['line']}"
                 for item in current["findings"]["dark_invisible_strokes"]
@@ -779,8 +788,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument(
         "--polarity",
         default="dark",
-        choices=["dark", "light"],
-        help="Target theme surface polarity (default: dark; light skips dark-on-dark stroke gate)",
+        choices=["dark", "light", "dual"],
+        help="Target theme surface polarity (dark|light|dual; light/dual skip dark-on-dark stroke hard-block)",
     )
     p_init.add_argument("--exclude", action="append", default=[], help="Glob pattern to exclude (repeatable)")
     p_init.add_argument("--allow-in-repo", action="store_true", help="Allow run-dir inside a git repo")
@@ -802,7 +811,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_check = sub.add_parser("check", help="Run hard completion gate on the ledger and source tree")
     p_check.add_argument("--dir", required=True, help="Run directory")
     p_check.add_argument("--src", help="Override source directory to re-scan")
-    p_check.add_argument("--polarity", choices=["dark", "light"], help="Override ledger theme polarity")
+    p_check.add_argument("--polarity", choices=["dark", "light", "dual"], help="Override ledger theme polarity")
     p_check.add_argument("--exclude", action="append", default=[], help="Additional glob pattern to exclude")
     p_check.set_defaults(func=cmd_check)
 

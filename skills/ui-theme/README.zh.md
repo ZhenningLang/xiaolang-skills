@@ -23,5 +23,5 @@
 
 ## 3. 状态与边界
 
-- **v1.0**：`scripts/ui_theme.py` 已配齐单元测试（`python3 -m unittest discover -s skills/ui-theme/tests`），尚未做跨模型盲评对照实验。
+- **v1.1**：经首次真实全站改造复盘加固——新增单一主参考站约束、改前 Before 基线截图与「必拆旧视觉清单（Must-Demolish）」、五步眯眼换代自检 + 主 agent 亲自看图门禁、纯 CSS `999px` 胶囊扫描与 `--polarity dual` 双主题支持。`scripts/ui_theme.py` 已配齐单元测试（`python3 -m unittest discover -s skills/ui-theme/tests`），尚未做跨模型盲评对照实验。
 - 确定性扫描器针对 React / TypeScript / Tailwind / Recharts / ECharts 常见模式设计；如果项目使用纯 Canvas/WebGL 图表或高度封装的 CSS-in-JS，需要结合人工抽查补录账本。

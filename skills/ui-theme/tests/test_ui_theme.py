@@ -56,7 +56,7 @@ class UiThemeScriptTest(unittest.TestCase):
             self.assertEqual(parsed["name"], "ui-theme")
             self.assertLessEqual(len(parsed["description"]), 1024)
             self.assertEqual(parsed["license"], "MIT")
-            self.assertEqual(parsed["metadata"]["version"], "1.0")
+            self.assertEqual(parsed["metadata"]["version"], "1.1")
         else:
             m_desc = re.search(r'^description:\s*"(.*)"$', fm_raw, re.MULTILINE)
             self.assertIsNotNone(m_desc, "description must be double-quoted YAML string")
@@ -113,7 +113,12 @@ class UiThemeScriptTest(unittest.TestCase):
             }
             """,
         )
-        self.write_src("styles/legacy.css", ".legacy { @apply bg-white; stroke: #000000; }\n")
+        self.write_src(
+            "styles/legacy.css",
+            ".legacy { @apply bg-white; stroke: #000000; border-radius: 999px; }\n"
+            ".pill { border-radius: var(--r-pill); }\n"
+            ".sharp { border-radius: 6px; }\n",
+        )
         self.write_src("store/theme.ts", "export const saved = localStorage.getItem('app-theme')\n")
         self.write_src("index.html", '<div class="bg-slate-50">hi</div>\n')
         # Ignored directories and test files
@@ -132,7 +137,8 @@ class UiThemeScriptTest(unittest.TestCase):
         self.assertEqual(data["files_by_bucket"]["dark_invisible_strokes"], ["pages/Trend.tsx", "styles/legacy.css"])
         self.assertEqual(data["counts"]["dark_invisible_strokes"], 3)  # JS obj + JSX attr + CSS
         self.assertEqual(data["files_by_bucket"]["light_mode_leaks"], ["index.html", "pages/Trend.tsx", "styles/legacy.css"])
-        self.assertEqual(data["files_by_bucket"]["shape_conflicts"], ["pages/Trend.tsx"])
+        self.assertEqual(data["files_by_bucket"]["shape_conflicts"], ["pages/Trend.tsx", "styles/legacy.css"])
+        self.assertEqual(data["counts"]["shape_conflicts"], 4)  # 2 Tailwind classes + 999px + var(--r-pill) (6px ignored)
         self.assertEqual(data["files_by_bucket"]["layout_bloat_hints"], ["pages/Trend.tsx"])
         self.assertEqual(data["files_by_bucket"]["storage_and_i18n_traps"], ["store/theme.ts"])
 
@@ -312,6 +318,28 @@ class UiThemeScriptTest(unittest.TestCase):
         res_dark = self.run_cli("check", "--dir", str(self.run_dir), "--polarity", "dark")
         self.assertEqual(res_dark.returncode, 1)
         self.assertIn("dark-invisible chart strokes remain", res_dark.stderr)
+
+        # Dual polarity supports dark + light themes without false-blocking light ink strokes
+        dual_run = self.tmp / "dual-run"
+        res_dual_init = self.run_cli(
+            "init",
+            "--dir",
+            str(dual_run),
+            "--src",
+            str(self.src),
+            "--reference",
+            "https://vercel.com/geist",
+            "--polarity",
+            "dual",
+        )
+        self.assertEqual(res_dual_init.returncode, 0, res_dual_init.stderr)
+        res_dual_mark = self.run_cli(
+            "mark", "--dir", str(dual_run), "--file", "pages/InkChart.tsx", "--status", "done", "--note", "dual vars"
+        )
+        self.assertEqual(res_dual_mark.returncode, 0, res_dual_mark.stderr)
+        res_dual_chk = self.run_cli("check", "--dir", str(dual_run))
+        self.assertEqual(res_dual_chk.returncode, 0, res_dual_chk.stderr)
+        self.assertIn("polarity=dual", res_dual_chk.stdout)
 
     def test_scaffold_escaping_design_preservation_and_all_files(self):
         vite_out = self.tmp / "new-console"
