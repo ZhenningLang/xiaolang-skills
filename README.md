@@ -11,6 +11,7 @@ Agent skills I use every day and think are worth sharing. I write as 小郎碎�
 | [think-brainstorm](skills/think-brainstorm/README.md) | Brainstorming that spreads ideas wide before judging any of them | v1. Scored by a person on one question only. Counted against plain repeated asking on eight questions; on six new real-world questions it reached another 67 to 118 mechanisms. On the first two: it reaches mechanisms plain asking does not, 46 to 62 more on the question measured with care (Chinese method texts; the English texts shipped now reached 33 to 39 in one run). See [what the skill adds](skills/think-brainstorm/README.md#2-what-the-skill-adds) |
 | [think-compare](skills/think-compare/README.md) | Choose between options you already have: dimensions first, a winner per dimension, then one verdict with its conditions | v1. Against plain asking on eight technology-selection questions, judged blind in both orders by a model from another company: preferred in 11 of 16 judgments, in both orders on 5 of 8 questions (plain asking on 2). Mean score 10.875 against 10.5 of 12, mostly from stating conditions and checkable differences. See [evidence](skills/think-compare/README.md#3-evidence) |
 | [ux-walkthrough](skills/ux-walkthrough/README.md) | Black-box cognitive walkthrough for task-oriented web interfaces: blind mental script, token-locked step ledger, independent screenshot audit, and a 6-step product subtraction ladder | v1. Against plain asking on six hybrid tasks (4 dynamic SPAs with healthy negative controls + 2 real public web apps), judged blind in both orders by a model from another company: preferred in 12 of 12 judgments (both orders on all 6 tasks). Mean score 11.75 against 8.0 of 12, led by subtraction-first fixes, zero over-pruning, viewport trade-offs and black-box honesty (plain asking slightly edged ahead on raw breadth C2: 2.0 against 1.75). See [evidence](skills/ux-walkthrough/README.md#4-evidence) |
+| [ui-theme](skills/ui-theme/README.md) | Reference-driven UI design-system workflow for scaffolding new themed pages/apps or retrofitting existing ones: independently extendable showcase catalog, 6-layer DNA extraction into `DESIGN.md`, starter scaffold + deterministic surface-audit ledger, and side-by-side visual verification | v1. Deterministic scaffold & scanner CLI covered by unit tests; blind cross-model evals not run yet. See [README](skills/ui-theme/README.md) |
 
 ## Tools
 
@@ -44,6 +45,7 @@ claude plugin marketplace add ZhenningLang/xiaolang-skills
 claude plugin install think-brainstorm@xiaolang-skills
 claude plugin install think-compare@xiaolang-skills
 claude plugin install ux-walkthrough@xiaolang-skills
+claude plugin install ui-theme@xiaolang-skills
 claude plugin install git-tidy@xiaolang-skills   # the /git-tidy command; the git tidy program comes from install.sh below
 ```
 

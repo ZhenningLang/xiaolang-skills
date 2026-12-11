@@ -35,6 +35,15 @@
       ]
     },
     {
+      "name": "ui-theme",
+      "description": "Reference-driven UI design-system workflow for scaffolding new themed web pages/apps or retrofitting existing ones: independently extendable showcase catalog, 6-layer DNA extraction into DESIGN.md, clean starter scaffold + deterministic surface-audit ledger for charts/meters/donuts/alarms, and side-by-side visual verification (v1; CLI unit-tested, blind evals not run yet).",
+      "source": "./",
+      "strict": false,
+      "skills": [
+        "./skills/ui-theme"
+      ]
+    },
+    {
       "name": "git-tidy",
       "description": "The /git-tidy command: clean up finished worktrees and branches with git tidy, deleting only what cannot lose work; recognises squash and rebase merges (v1; checked on 12 built scenarios). The git tidy command itself comes from install.sh.",
       "source": "./",

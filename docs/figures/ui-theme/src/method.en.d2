@@ -1,0 +1,38 @@
+# fig: {"content":"flow","style":"d2-neutral","surface":"repo-doc","candidates":["d2-neutral","d2-sketch","im-marker"],"why":"English dual-mode method diagram for ui-theme README"}
+direction: down
+
+catalog: "Extendable Data Layer: references/showcase-catalog.md\n50+ verified showcase sites across 8 aesthetic families\n(Add or prune rows independently without editing SKILL.md)" { class: store }
+
+s1: "Stage 1: Mode Disambiguation, Audience Fit & Reference Selection\nAsk upfront if unclear: Scaffold New App/Page vs. Retrofit Existing App\nLock reference URL, theme polarity (dark/light), and scope (Gate 1)" { class: decision }
+
+s2: "Stage 2: 6-Layer Live DNA Extraction -> DESIGN.md\nInspect live reference DOM/CSS/FX: Surface, Atmosphere/Post-FX,\nTypography/Casing, Chart Grammar, Telemetry Meters, Alarm Cadence (Gate 2)" { class: changed }
+
+s3: "Stage 3: Mode-Specific Setup (Gate 3)" {
+  class: lane
+
+  scaf: "Mode A — Scaffold New (ui_theme.py scaffold)\nGenerate clean vite-react or html skeleton\nPreserves Stage 2 DESIGN.md + init --mode scaffold" { class: new }
+
+  retr: "Mode B — Retrofit Existing (ui_theme.py scan + init)\nAudit all 9 visual-surface buckets across src/\nLock 4 tracked buckets into outside-repo ledger.json" { class: core }
+}
+
+s4: "Stage 4: Layered Implementation & Zero-Skip Burn-Down" {
+  class: lane
+
+  l12: "Layer 1-2: Global Tokens, Post-FX & Shared Primitives\nCSS tokens, grain/bloom/vignette, chart hygiene, legacy color rescue,\nsegmented meters, radial donuts, tiered alarms" { class: box }
+
+  l3: "Layer 3: Pages & Ledger Completion\nScaffold: starter page + realistic Theme Showcase (mark --add)\nRetrofit: sweep every pending file in ledger.json (mark done/exempt)" { class: box }
+
+  chk: "Layer 4: Strict Build + Lint + Tests + ui_theme.py check\nBlocks on pending/invalid ledger items, unreadable files,\nuntracked tracked-bucket files, dark strokes, or Card flex traps (Gate 4)" { class: changed }
+
+  l12 -> l3
+  l3 -> chk
+}
+
+s5: "Stage 5: Realistic-Scale Side-by-Side Visual Verification (Gate 5)\nPrefer reusable local mock/preview entry if local auth or data is missing\nVerify 1440x900 & 390x844 screenshots against reference across all 6 layers" { class: new }
+
+catalog -> s1: "Read dynamically"
+s1 -> s2 { class: hero }
+s2 -> s3: "Branch by Gate 1 mode" { class: hero }
+s3 -> s4: "Scaffold skeleton or ledger.json" { class: hero }
+s4 -> s5: "ui_theme.py check exits 0" { class: hero }
+s5 -> s4: "Fix visible gaps & re-verify"

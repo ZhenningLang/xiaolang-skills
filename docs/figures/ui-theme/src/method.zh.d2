@@ -1,0 +1,38 @@
+# fig: {"content":"flow","style":"d2-neutral","surface":"repo-doc","candidates":["d2-neutral","d2-sketch","im-marker"],"why":"Chinese dual-mode method diagram for ui-theme README"}
+direction: down
+
+catalog: "独立数据层：references/showcase-catalog.md\n收录 8 大流派 50+ 个已验证在线风格样板站\n（可独立增删维护，无需改动 SKILL.md 主逻辑）" { class: store }
+
+s1: "Stage 1：模式分流、受众匹配与风格选型\n意图不明确先问用户：新建脚手架（scaffold）还是改造已有网站（retrofit）\n锁定参考站 URL、明暗极性（dark/light）与范围边界（Gate 1）" { class: decision }
+
+s2: "Stage 2：6 层活体视觉 DNA 提取 -> DESIGN.md\n实查参考站 DOM/CSS/动效：基底框线、后处理光晕、排版大小写、\n图表语法、分段遥测仪表条、分级报警节拍（Gate 2）" { class: changed }
+
+s3: "Stage 3：按模式初始化（Gate 3）" {
+  class: lane
+
+  scaf: "模式 A — 新建脚手架（ui_theme.py scaffold）\n生成干净 vite-react 或单页 html 底座\n自动保留 Stage 2 DESIGN.md 并 init --mode scaffold" { class: new }
+
+  retr: "模式 B — 已有网站改造（ui_theme.py scan + init）\n确定性扫描全站 9 大表面桶（图表/进度条/环图/告警/旧色等）\n4 类受管桶写入仓库外 ledger.json 建账" { class: core }
+}
+
+s4: "Stage 4：分层改造与账本清零" {
+  class: lane
+
+  l12: "Layer 1-2：全局地基与共享主题原语\nCSS 变量、颗粒/辉光/暗角滤镜层、图表卫生与旧色兜底、\n分段仪表条、战术环形图、分级闪烁报警组件" { class: box }
+
+  l3: "Layer 3：页面拼装与逐文件清零\n新建模式：拼装首发页 + 真实量级样板页（mark --add）\n改造模式：逐个清零 ledger.json 待办文件（mark done/exempt）" { class: box }
+
+  chk: "Layer 4：严格构建 + Lint + 单测 + ui_theme.py check\n拦截未清零/非法状态、不可读文件、未入账新增受管文件、\n暗底深色线条与 Card 竖排膨胀陷阱（Gate 4）" { class: changed }
+
+  l12 -> l3
+  l3 -> chk
+}
+
+s5: "Stage 5：真实量级同屏实拍验收（Gate 5）\n本地缺数据或被登录拦截时，优先配好可复用本地 mock 预览入口\n1440x900 与 390x844 截图逐层对照参考站，修完偏差再交付" { class: new }
+
+catalog -> s1: "动态读取"
+s1 -> s2 { class: hero }
+s2 -> s3: "按 Gate 1 锁定模式分流" { class: hero }
+s3 -> s4: "干净底座或 ledger.json 就绪" { class: hero }
+s4 -> s5: "ui_theme.py check 退出码 0" { class: hero }
+s5 -> s4: "发现视觉偏差回修并复验"
