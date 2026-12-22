@@ -5,144 +5,188 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>__PAGE_TITLE__ — Walkthrough Report</title>
 <style>
-  :root { --bg:#fafaf9; --card:#ffffff; --ink:#1c1917; --muted:#57534e; --line:#e7e5e4; --high:#b91c1c; --med:#b45309; --low:#1d4ed8; --ok:#15803d; }
-  * { box-sizing:border-box; }
-  body { margin:0; font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--ink); line-height:1.55; }
-  header { background:var(--card); border-bottom:1px solid var(--line); padding:20px 24px; }
-  main { max-width:1180px; margin:24px auto; padding:0 20px 72px; }
-  h1 { margin:0 0 6px; font-size:1.5rem; }
-  h2 { font-size:1.15rem; margin:28px 0 12px; }
-  .pills { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
-  .pill { font-size:.82rem; background:#f5f5f4; border:1px solid var(--line); border-radius:999px; padding:3px 10px; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px 20px; margin-bottom:14px; }
-  table { width:100%; border-collapse:collapse; font-size:.92rem; }
-  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
-  .finding-grid { display:grid; grid-template-columns:minmax(280px,46%) 1fr; gap:18px; align-items:start; }
-  @media (max-width:860px) { .finding-grid { grid-template-columns:1fr; } }
-  .shot-wrap { position:relative; border:1px solid var(--line); border-radius:8px; overflow:hidden; background:#f5f5f4; }
-  .shot-wrap img { display:block; width:100%; height:auto; }
-  .pin { position:absolute; width:26px; height:26px; margin:-13px 0 0 -13px; border-radius:50%; background:var(--high); color:#fff; font-weight:700; font-size:.78rem; display:flex; align-items:center; justify-content:center; border:2px solid #fff; box-shadow:0 2px 6px rgba(0,0,0,.35); }
-  .badge { display:inline-block; padding:2px 8px; border-radius:6px; font-size:.78rem; font-weight:700; color:#fff; margin-right:6px; }
-  .sev-high { background:var(--high); }
-  .sev-medium { background:var(--med); }
-  .sev-low { background:var(--low); }
-  .unval { background:#7c2d12; }
-  .kv { margin:6px 0; font-size:.93rem; }
-  .kv strong { color:var(--ink); }
-  .quote { background:#f5f5f4; border-left:3px solid #a8a29e; padding:6px 10px; font-family:ui-monospace,monospace; font-size:.82rem; margin:8px 0; overflow-wrap:anywhere; }
-  .decision-bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:12px; padding-top:10px; border-top:1px dashed var(--line); }
-  .decision-bar button { border:1px solid var(--line); background:#fff; color:var(--ink); border-radius:6px; padding:5px 12px; cursor:pointer; font:inherit; font-size:.85rem; }
-  .decision-bar button.active-accept { background:var(--ok); color:#fff; border-color:var(--ok); }
-  .decision-bar button.active-reject { background:var(--high); color:#fff; border-color:var(--high); }
-  .decision-bar input { flex:1; min-width:180px; border:1px solid var(--line); border-radius:6px; padding:5px 8px; font:inherit; font-size:.85rem; }
-  .toolbar { position:sticky; bottom:12px; background:#1c1917; color:#fff; padding:12px 18px; border-radius:10px; display:flex; justify-content:space-between; align-items:center; gap:12px; margin-top:24px; }
-  .toolbar button { background:#2563eb; color:#fff; border:0; border-radius:8px; padding:8px 16px; font:inherit; font-weight:600; cursor:pointer; }
+  :root {
+    --bg: #f6f5f3;
+    --card: #ffffff;
+    --subtle: #fafaf9;
+    --ink: #1c1917;
+    --muted: #57534e;
+    --line: #e7e5e4;
+    --line-strong: #d6d3d1;
+    --accent: #1d4ed8;
+    --accent-soft: #eff6ff;
+    --high: #b91c1c;
+    --med: #b45309;
+    --low: #1d4ed8;
+    --ok: #15803d;
+    --ok-soft: #f0fdf4;
+    --ok-border: #bbf7d0;
+    --warn-soft: #fffbeb;
+    --warn-border: #fde68a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--ink); line-height: 1.55; }
+  header { background: var(--card); border-bottom: 1px solid var(--line); padding: 20px 24px; }
+  .header-inner { max-width: 1120px; margin: 0 auto; }
+  main { max-width: 1120px; margin: 22px auto; padding: 0 20px 92px; }
+  h1 { margin: 0 0 6px; font-size: 1.42rem; letter-spacing: -0.01em; }
+  .subtitle { margin: 0; font-size: .92rem; color: var(--muted); }
+  h2 { font-size: 1.12rem; margin: 0 0 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  h3 { font-size: .98rem; margin: 14px 0 8px; }
+  .pills { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
+  .pill { font-size: .8rem; background: var(--subtle); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; color: var(--muted); }
+  .pill-strong { background: var(--accent-soft); border-color: #bfdbfe; color: var(--accent); font-weight: 600; }
+  .section-block { margin-bottom: 22px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; margin-bottom: 14px; box-shadow: 0 1px 2px rgba(0,0,0,.02); }
+  .blueprint-headline { background: var(--accent-soft); border: 1px solid #bfdbfe; color: #1e3a8a; padding: 12px 15px; border-radius: 9px; font-weight: 600; font-size: .96rem; margin-bottom: 14px; }
+  table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+  th, td { text-align: left; padding: 9px 11px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: .82rem; color: var(--muted); font-weight: 600; background: var(--subtle); }
+  .preserved-box { background: var(--ok-soft); border: 1px solid var(--ok-border); border-radius: 10px; padding: 13px 16px; margin-top: 14px; }
+  .preserved-title { font-weight: 700; font-size: .9rem; color: #166534; margin-bottom: 8px; }
+  .preserved-chips { display: flex; flex-wrap: wrap; gap: 7px; }
+  .preserved-chip { background: #dcfce7; color: #14532d; border: 1px solid #bbf7d0; border-radius: 7px; padding: 3px 10px; font-size: .83rem; font-weight: 600; }
+
+  /* Layer 2: Fork Decision Cards */
+  .fork-card { border: 1.5px solid #bfdbfe; background: var(--card); border-radius: 12px; padding: 18px 20px; margin-bottom: 14px; }
+  .fork-card.skipped { border-color: var(--line); opacity: .78; }
+  .fork-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+  .step-tag { display: inline-block; background: var(--accent); color: #fff; font-size: .75rem; font-weight: 700; padding: 2px 8px; border-radius: 6px; }
+  .fork-q { font-size: 1.02rem; font-weight: 700; color: var(--ink); }
+  .fork-sub { font-size: .86rem; color: var(--muted); margin: 0 0 12px; }
+  .opt-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+  .opt-row { display: flex; align-items: flex-start; gap: 10px; padding: 10px 13px; border: 1px solid var(--line-strong); border-radius: 9px; cursor: pointer; background: var(--subtle); transition: border-color .12s, background .12s; }
+  .opt-row:hover { border-color: #93c5fd; }
+  .opt-row.selected { border-color: var(--accent); background: var(--accent-soft); }
+  .opt-row input[type="radio"] { margin-top: 4px; accent-color: var(--accent); }
+  .opt-body { flex: 1; font-size: .91rem; }
+  .rec-pill { display: inline-block; background: var(--ok); color: #fff; font-size: .72rem; font-weight: 700; padding: 1px 7px; border-radius: 999px; margin-left: 6px; vertical-align: middle; }
+  .note-input { width: 100%; border: 1px solid var(--line-strong); border-radius: 7px; padding: 6px 10px; font: inherit; font-size: .85rem; background: #fff; }
+
+  /* Fact contradiction card */
+  .fact-card { background: var(--warn-soft); border: 1px solid var(--warn-border); border-radius: 12px; padding: 16px 18px; margin-top: 12px; }
+  .fact-card th { background: rgba(254, 243, 199, .65); color: #92400e; }
+
+  /* Layer 3: Compact Bundle List */
+  .bundle-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+  .bundle-tools { display: flex; gap: 8px; }
+  .btn-mini { border: 1px solid var(--line-strong); background: var(--subtle); color: var(--ink); border-radius: 6px; padding: 4px 10px; font: inherit; font-size: .8rem; cursor: pointer; }
+  .bundle-item { border: 1px solid var(--line); border-radius: 9px; background: #fff; margin-bottom: 7px; overflow: hidden; }
+  .bundle-item.unchecked { opacity: .62; background: var(--subtle); }
+  .bundle-item > summary { list-style: none; display: flex; align-items: center; gap: 9px; padding: 10px 13px; cursor: pointer; font-size: .9rem; }
+  .bundle-item > summary::-webkit-details-marker { display: none; }
+  .cb-hit { display: inline-flex; align-items: center; justify-content: center; min-width: 32px; min-height: 32px; margin: -6px -4px -6px -6px; cursor: pointer; flex-shrink: 0; border-radius: 6px; }
+  .cb-hit:hover { background: rgba(0,0,0,.04); }
+  .cb-hit input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--ok); cursor: pointer; margin: 0; }
+  .bundle-main { flex: 1; min-width: 0; }
+  .bundle-summary-text { color: var(--muted); font-size: .87rem; }
+  .expand-hint { font-size: .78rem; color: var(--muted); white-space: nowrap; flex-shrink: 0; }
+  .bundle-detail { padding: 14px 16px 16px; border-top: 1px solid var(--line); background: var(--subtle); }
+
+  /* Shared evidence & screenshot pin layout */
+  .badge { display: inline-block; padding: 1px 7px; border-radius: 5px; font-size: .73rem; font-weight: 700; color: #fff; flex-shrink: 0; }
+  .sev-high { background: var(--high); }
+  .sev-medium { background: var(--med); }
+  .sev-low { background: var(--low); }
+  .unval { background: #7c2d12; }
+  .finding-grid { display: grid; grid-template-columns: minmax(260px, 45%) 1fr; gap: 16px; align-items: start; }
+  @media (max-width: 840px) { .finding-grid { grid-template-columns: 1fr; } }
+  .shot-wrap { position: relative; border: 1px solid var(--line-strong); border-radius: 8px; overflow: hidden; background: #e7e5e4; }
+  .shot-wrap img { display: block; width: 100%; height: auto; }
+  .pin { position: absolute; min-width: 26px; height: 24px; padding: 0 7px; transform: translate(-50%, -50%); border-radius: 999px; background: var(--high); color: #fff; font-weight: 700; font-size: .74rem; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; border: 2px solid #fff; box-shadow: 0 2px 6px rgba(0,0,0,.35); }
+  .kv { margin: 5px 0; font-size: .88rem; }
+  .kv strong { color: var(--ink); }
+  .quote { background: #fff; border-left: 3px solid #a8a29e; padding: 6px 10px; font-family: ui-monospace, monospace; font-size: .8rem; margin: 7px 0; overflow-wrap: anywhere; }
+  details.sub-drawer { margin-top: 12px; border-top: 1px dashed var(--line); padding-top: 9px; }
+  details.sub-drawer > summary { cursor: pointer; font-size: .84rem; color: var(--muted); font-weight: 600; }
+  details.sub-drawer[open] > summary { margin-bottom: 12px; color: var(--ink); }
+
+  /* Sticky bottom decision bar */
+  .toolbar { position: sticky; bottom: 12px; background: #1c1917; color: #fff; padding: 12px 18px; border-radius: 11px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-top: 26px; box-shadow: 0 8px 24px rgba(0,0,0,.18); }
+  .toolbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .proto-opt { display: inline-flex; align-items: center; gap: 6px; font-size: .86rem; color: #e7e5e4; cursor: pointer; user-select: none; }
+  .toolbar button { background: #2563eb; color: #fff; border: 0; border-radius: 8px; padding: 8px 15px; font: inherit; font-size: .88rem; font-weight: 600; cursor: pointer; }
+  .toolbar button.btn-secondary { background: #44403c; color: #fff; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition: none !important; animation: none !important; }
+  }
 </style>
 </head>
 <body>
 <header>
-  <h1 id="r-title"></h1>
-  <div class="pills" id="r-pills"></div>
+  <div class="header-inner">
+    <h1 id="r-title"></h1>
+    <p class="subtitle" id="r-subtitle"></p>
+    <div class="pills" id="r-pills"></div>
+  </div>
 </header>
 <main>
-  <section class="card" id="sec-roles"></section>
-  <section class="card" id="sec-preserved"></section>
-  <section class="card" id="sec-overrides" style="display:none"></section>
-  <h2 id="hdr-findings"></h2>
-  <div id="sec-findings"></div>
-  <h2 id="hdr-cards" style="display:none"></h2>
-  <div id="sec-cards"></div>
+  <section class="section-block card" id="sec-blueprint"></section>
+  <section class="section-block" id="sec-forks"></section>
+  <section class="section-block card" id="sec-bundle"></section>
+  <section class="section-block card" id="sec-unval" style="display:none"></section>
+  <section class="section-block card" id="sec-ledger"></section>
+
   <div class="toolbar">
     <span id="dec-summary"></span>
-    <button id="export-btn" type="button"></button>
+    <div class="toolbar-actions">
+      <label class="proto-opt"><input type="checkbox" id="proto-check" checked><span id="proto-label"></span></label>
+      <button id="copy-btn" class="btn-secondary" type="button"></button>
+      <button id="export-btn" type="button"></button>
+    </div>
+  </div>
+  <div id="copy-fallback" class="card" style="display:none; margin-top:12px">
+    <div id="copy-fallback-msg" style="font-size:.86rem; font-weight:600; margin-bottom:6px"></div>
+    <textarea id="copy-fallback-ta" class="note-input" rows="8" readonly style="font-family:ui-monospace,monospace"></textarea>
   </div>
 </main>
 <script id="report-data" type="application/json">__REPORT_JSON__</script>
 <script>
 const R = JSON.parse(document.getElementById('report-data').textContent);
 const zh = R.lang === 'zh';
+const allFindings = R.findings || [];
+const forkFindings = allFindings.filter(f => !f.unvalidated && f.is_fork);
+const bundleFindings = allFindings.filter(f => !f.unvalidated && !f.is_fork);
+const unvalFindings = allFindings.filter(f => f.unvalidated);
+const factRows = R.fact_contradictions || [];
+
 const decisions = {};
+const factNotes = {};
 
 function el(tag, text, cls) {
   const n = document.createElement(tag);
   if (cls) n.className = cls;
-  if (text !== undefined) n.textContent = text;
+  if (text !== undefined && text !== null) n.textContent = text;
   return n;
 }
 
-document.getElementById('r-title').textContent = R.title + (zh ? ' — 黑盒认知走查报告' : ' — Black-Box Walkthrough Report');
+document.getElementById('r-title').textContent = R.title + (zh ? ' — 改版方案与拍板页' : ' — Redesign Blueprint & Decisions');
+document.getElementById('r-subtitle').textContent = zh
+  ? '先看改后全景，再拍板关键分叉；其余无争议体验与防呆修复已默认勾选（点开任意行可核查原图定位钉）。'
+  : 'Review the Before → After blueprint first, answer the key product forks, and tweak the pre-selected obvious fix bundle if needed.';
+
 const pills = document.getElementById('r-pills');
 [
-  (zh ? '模式: ' : 'Mode: ') + R.mode,
-  (zh ? '隔离: ' : 'Isolation: ') + R.isolation_level,
-  (zh ? '执行: ' : 'Exec: ') + R.execution_mode,
-  (zh ? '样本: ' : 'Samples: ') + R.sample_mode + (R.single_sample_reason ? ' (' + R.single_sample_reason + ')' : ''),
-  ...(R.urls || []),
-].forEach(t => pills.appendChild(el('span', t, 'pill')));
+  [zh ? `需拍板分叉: ${forkFindings.length}` : `Key decisions: ${forkFindings.length}`, true],
+  [zh ? `默认打包修复: ${bundleFindings.length}` : `Pre-selected fixes: ${bundleFindings.length}`, false],
+  [zh ? `保护好设计: ${(R.preserved_good_designs || []).length}` : `Preserved good designs: ${(R.preserved_good_designs || []).length}`, false],
+  [(zh ? '模式: ' : 'Mode: ') + R.mode + ' · ' + R.isolation_level, false],
+  ...(R.urls || []).map(u => [u, false]),
+].forEach(([t, strong]) => pills.appendChild(el('span', t, strong ? 'pill pill-strong' : 'pill')));
 
-// 1. Roles
-const sRoles = document.getElementById('sec-roles');
-sRoles.appendChild(el('h2', zh ? '1. 角色走查结果' : '1. Role Walkthrough Outcomes'));
-const rt = el('table');
-const rh = el('tr');
-(zh ? ['角色','步数','摩擦计数','静态画面','结局'] : ['Role','Steps','Friction','Static screens','Outcome']).forEach(h => rh.appendChild(el('th', h)));
-rt.appendChild(rh);
-(R.roles || []).forEach(r => {
-  const tr = el('tr');
-  [r.name + ' (' + r.id + ')', r.step_count + '/' + R.max_steps, String(r.friction_count), String(r.screen_count), r.status].forEach(v => tr.appendChild(el('td', v)));
-  rt.appendChild(tr);
-});
-sRoles.appendChild(rt);
-
-// 2. Preserved good designs
-const sPres = document.getElementById('sec-preserved');
-sPres.appendChild(el('h2', zh ? '2. 0 摩擦好设计与必须保留的能力' : '2. Preserved Good Designs (Do Not Prune)'));
-const ul = el('ul');
-(R.preserved_good_designs || []).forEach(p => {
-  const li = el('li');
-  li.appendChild(el('strong', p.area + ': '));
-  li.appendChild(document.createTextNode(p.why_keep || ''));
-  ul.appendChild(li);
-});
-sPres.appendChild(ul);
-
-// 3. Overrides
-if ((R.audit_overrides || []).length) {
-  const sOv = document.getElementById('sec-overrides');
-  sOv.style.display = 'block';
-  sOv.appendChild(el('h2', zh ? '3. 独立看图核查纠偏（防伪顺畅）' : '3. Independent Screenshot Audit Overrides'));
-  const oul = el('ul');
-  R.audit_overrides.forEach(o => {
-    const li = el('li');
-    li.appendChild(el('strong', o.step_id + ': '));
-    li.appendChild(document.createTextNode(o.reason || ''));
-    oul.appendChild(li);
-  });
-  sOv.appendChild(oul);
-}
-
-// 4. Findings
-document.getElementById('hdr-findings').textContent = zh ? '结构化问题与六步减法改法（逐条拍板）' : 'Structured Findings & 6-Step Subtraction Fixes';
-const fWrap = document.getElementById('sec-findings');
-(R.findings || []).forEach((f, idx) => {
-  decisions[f.id] = { status: 'undecided', note: '' };
-  const card = el('article', undefined, 'card');
-  const head = el('div');
-  head.appendChild(el('span', (f.severity || 'low').toUpperCase(), 'badge sev-' + (f.severity || 'low')));
-  if (f.unvalidated) head.appendChild(el('span', 'UNVALIDATED', 'badge unval'));
-  head.appendChild(el('strong', f.id + ' · ' + f.title));
-  card.appendChild(head);
-
+function renderEvidenceGrid(f, pinLabel, includeNoteInput) {
   const grid = el('div', undefined, 'finding-grid');
   const left = el('div');
   if (f.screenshot_rel) {
     const sw = el('div', undefined, 'shot-wrap');
     const img = el('img');
+    img.loading = 'lazy';
     img.src = f.screenshot_rel;
     img.alt = f.id + ' screenshot';
     sw.appendChild(img);
     if (f.pin && typeof f.pin.x_pct === 'number' && typeof f.pin.y_pct === 'number') {
-      const pin = el('div', String(idx + 1), 'pin');
+      const pin = el('div', pinLabel, 'pin');
       pin.style.left = f.pin.x_pct + '%';
       pin.style.top = f.pin.y_pct + '%';
       sw.appendChild(pin);
@@ -160,89 +204,508 @@ const fWrap = document.getElementById('sec-findings');
     d.appendChild(document.createTextNode(v));
     right.appendChild(d);
   };
-  addKV(zh ? '认知机制' : 'Mechanism', f.cognitive_mechanism);
-  addKV(zh ? '用户遭遇' : 'User experienced', f.what_user_experienced);
   addKV(zh ? '减法阶梯' : 'Subtraction step', f.action_label || f.action_type);
-  addKV(zh ? '建议改法' : 'Proposed fix', f.fix_proposal);
+  addKV(zh ? '落地方案' : 'Proposed fix', f.fix_proposal);
+  addKV(zh ? '用户遭遇' : 'User experienced', f.what_user_experienced);
   addKV(zh ? '首屏挤掉 / 降权' : 'Replaces / demotes', f.replaces_or_demotes);
+  addKV(zh ? '认知机制' : 'Mechanism', f.cognitive_mechanism);
   addKV(zh ? '特批理由' : 'Exception justification', f.exception_justification);
   addKV(zh ? '黑盒诚实标注' : 'Honesty tag', f.honesty_tag);
   if (f.unvalidated && (f.validation_errors || []).length) {
     addKV(zh ? '未过机检原因' : 'Validation errors', f.validation_errors.join('; '));
   }
-
-  const bar = el('div', undefined, 'decision-bar');
-  const btnA = el('button', zh ? '采纳' : 'Accept');
-  const btnR = el('button', zh ? '不做' : 'Reject');
-  const noteIn = el('input');
-  noteIn.placeholder = zh ? '批注（可选）' : 'Optional note';
-  const refresh = () => {
-    btnA.className = decisions[f.id].status === 'accept' ? 'active-accept' : '';
-    btnR.className = decisions[f.id].status === 'reject' ? 'active-reject' : '';
-    updateSummary();
-  };
-  btnA.onclick = () => { decisions[f.id].status = decisions[f.id].status === 'accept' ? 'undecided' : 'accept'; refresh(); };
-  btnR.onclick = () => { decisions[f.id].status = decisions[f.id].status === 'reject' ? 'undecided' : 'reject'; refresh(); };
-  noteIn.oninput = () => { decisions[f.id].note = noteIn.value; };
-  bar.append(btnA, btnR, noteIn);
-  right.appendChild(bar);
-
+  if (includeNoteInput) {
+    const noteWrap = el('div', undefined, 'kv');
+    noteWrap.style.marginTop = '10px';
+    const noteIn = el('input', undefined, 'note-input');
+    noteIn.placeholder = zh ? '补充批注（可选）' : 'Optional note for this item';
+    noteIn.value = decisions[f.id].note || '';
+    noteIn.oninput = () => { decisions[f.id].note = noteIn.value; };
+    noteWrap.appendChild(noteIn);
+    right.appendChild(noteWrap);
+  }
   grid.append(left, right);
-  card.appendChild(grid);
-  fWrap.appendChild(card);
-});
+  return grid;
+}
 
-// 5. Attention Cards
+// 1. Layer 1: Blueprint + Preserved Good Designs + Collapsible Attention Cards
+const sBp = document.getElementById('sec-blueprint');
+sBp.appendChild(el('h2', zh ? '1. 新方案全景（Before → After）' : '1. Redesign Blueprint (Before → After)'));
+const bp = R.redesign_blueprint || {};
+if (bp.headline) {
+  sBp.appendChild(el('div', bp.headline, 'blueprint-headline'));
+}
+if ((bp.before_after || []).length) {
+  const bt = el('table');
+  const bh = el('tr');
+  (zh ? ['现状（改前）', '新方案（改后）', '一眼解决的核心问题'] : ['Current (Before)', 'Redesigned (After)', 'Core Job Solved'])
+    .forEach(h => bh.appendChild(el('th', h)));
+  bt.appendChild(bh);
+  bp.before_after.forEach(row => {
+    const tr = el('tr');
+    [row.before || '', row.after || '', row.core_job || ''].forEach(v => tr.appendChild(el('td', v)));
+    bt.appendChild(tr);
+  });
+  sBp.appendChild(bt);
+}
+
+if ((R.preserved_good_designs || []).length) {
+  const pBox = el('div', undefined, 'preserved-box');
+  pBox.appendChild(el('div', zh
+    ? `完整保留的现有好设计（共 ${R.preserved_good_designs.length} 项，重构绝不破坏）`
+    : `Preserved Good Designs (${R.preserved_good_designs.length} protected)`, 'preserved-title'));
+  const chips = el('div', undefined, 'preserved-chips');
+  R.preserved_good_designs.forEach(p => {
+    const shortArea = String(p.area || '').replace(/[（(][^）)]*[）)]\s*$/, '').trim() || String(p.area || '');
+    chips.appendChild(el('span', '✓ ' + shortArea, 'preserved-chip'));
+  });
+  pBox.appendChild(chips);
+  const pDet = el('details', undefined, 'sub-drawer');
+  pDet.style.borderTopColor = '#bbf7d0';
+  pDet.appendChild(el('summary', zh ? '查看每项好设计的具体保留原因' : 'Why each design is preserved'));
+  const pul = el('ul');
+  pul.style.margin = '6px 0 0';
+  pul.style.fontSize = '.86rem';
+  R.preserved_good_designs.forEach(p => {
+    const li = el('li');
+    li.appendChild(el('strong', (p.area || '') + (p.why_keep ? ': ' : '')));
+    if (p.why_keep) li.appendChild(document.createTextNode(p.why_keep));
+    pul.appendChild(li);
+  });
+  pDet.appendChild(pul);
+  pBox.appendChild(pDet);
+  sBp.appendChild(pBox);
+}
+
 if ((R.attention_cards || []).length) {
-  const hc = document.getElementById('hdr-cards');
-  hc.style.display = 'block';
-  hc.textContent = zh ? '改后注意力与减法去向卡' : 'Before/After Attention Cards';
-  const cWrap = document.getElementById('sec-cards');
+  const acDet = el('details', undefined, 'sub-drawer');
+  acDet.appendChild(el('summary', zh
+    ? `展开各屏注意力预算与元素去向表（共 ${R.attention_cards.length} 屏）`
+    : `View per-screen Attention Cards & element dispositions (${R.attention_cards.length})`));
   R.attention_cards.forEach(c => {
-    const card = el('section', undefined, 'card');
-    card.appendChild(el('h3', c.page || 'Screen'));
-    const cq = el('p');
-    cq.appendChild(el('strong', (zh ? '唯一核心问题：' : 'Core question: ')));
+    const wrap = el('div');
+    wrap.style.marginBottom = '14px';
+    wrap.appendChild(el('h3', c.page || 'Screen'));
+    const cq = el('div', undefined, 'kv');
+    cq.appendChild(el('strong', zh ? '唯一核心问题：' : 'Core question: '));
     cq.appendChild(document.createTextNode(c.core_question || ''));
-    card.appendChild(cq);
+    wrap.appendChild(cq);
     const ol = el('ol');
+    ol.style.margin = '6px 0 10px';
     (c.after_top_focal_points || []).forEach(fp => ol.appendChild(el('li', fp)));
-    card.appendChild(ol);
+    wrap.appendChild(ol);
     if ((c.dispositions || []).length) {
       const dt = el('table');
       const dh = el('tr');
-      (zh ? ['现有元素','去向动作','落点说明'] : ['Current element','Action','Destination']).forEach(h => dh.appendChild(el('th', h)));
+      (zh ? ['现有元素', '去向动作', '落点说明'] : ['Current element', 'Action', 'Destination']).forEach(h => dh.appendChild(el('th', h)));
       dt.appendChild(dh);
       c.dispositions.forEach(d => {
         const tr = el('tr');
         [d.element || '', d.action || '', d.destination || ''].forEach(v => tr.appendChild(el('td', v)));
         dt.appendChild(tr);
       });
-      card.appendChild(dt);
+      wrap.appendChild(dt);
     }
-    cWrap.appendChild(card);
+    acDet.appendChild(wrap);
+  });
+  sBp.appendChild(acDet);
+}
+
+// 2. Layer 2: Key Product Forks + Fact Contradictions
+const sForks = document.getElementById('sec-forks');
+const forkHdr = el('h2', zh
+  ? `2. 需你拍板的关键分叉（共 ${forkFindings.length} 题）`
+  : `2. Key Product Decisions (${forkFindings.length})`);
+forkHdr.style.marginBottom = '10px';
+sForks.appendChild(forkHdr);
+
+if (!forkFindings.length) {
+  const emptyCard = el('div', zh
+    ? '本次走查无路线分叉，全部建议均为方向明确的无争议体验与防呆修复（已在下方默认勾选）。'
+    : 'No product-direction forks needed; all findings are straightforward UX and safety fixes pre-selected below.', 'card');
+  sForks.appendChild(emptyCard);
+} else {
+  forkFindings.forEach((f, idx) => {
+    const opts = f.decision_options || [];
+    const recOpt = opts.find(o => o.recommended) || opts[0] || { id: 'A', label: f.one_line_summary || f.title };
+    decisions[f.id] = { status: 'accept', option: recOpt.id, optionLabel: recOpt.label, note: '' };
+
+    const card = el('article', undefined, 'fork-card');
+    const head = el('div', undefined, 'fork-head');
+    head.appendChild(el('span', (zh ? '拍板 ' : 'DECISION ') + (idx + 1), 'step-tag'));
+    head.appendChild(el('span', (f.severity || 'low').toUpperCase(), 'badge sev-' + (f.severity || 'low')));
+    head.appendChild(el('span', f.id, 'pill'));
+    head.appendChild(el('span', f.decision_question || f.title, 'fork-q'));
+    card.appendChild(head);
+    if (f.one_line_summary && f.decision_question && f.one_line_summary !== f.decision_question) {
+      card.appendChild(el('p', (zh ? '背景摘要：' : 'Context: ') + f.title + ' — ' + f.one_line_summary, 'fork-sub'));
+    }
+
+    const optList = el('div', undefined, 'opt-list');
+    const radioName = 'fork_' + f.id;
+    const rowRefs = [];
+
+    const refreshForkUI = (notifySummary = true) => {
+      card.classList.toggle('skipped', decisions[f.id].status === 'reject');
+      rowRefs.forEach(({ row, val, isReject }) => {
+        const active = isReject
+          ? decisions[f.id].status === 'reject'
+          : (decisions[f.id].status === 'accept' && decisions[f.id].option === val);
+        row.classList.toggle('selected', active);
+        row.querySelector('input').checked = active;
+      });
+      if (notifySummary) updateSummary();
+    };
+
+    opts.forEach(o => {
+      const row = el('label', undefined, 'opt-row');
+      const radio = el('input');
+      radio.type = 'radio';
+      radio.name = radioName;
+      radio.onchange = () => {
+        decisions[f.id].status = 'accept';
+        decisions[f.id].option = o.id;
+        decisions[f.id].optionLabel = o.label;
+        refreshForkUI();
+      };
+      const body = el('div', undefined, 'opt-body');
+      body.appendChild(el('strong', (zh ? '选项 ' : 'Option ') + o.id + '：'));
+      body.appendChild(document.createTextNode(o.label));
+      if (o.recommended) {
+        body.appendChild(el('span', zh ? '推荐' : 'Recommended', 'rec-pill'));
+      }
+      row.append(radio, body);
+      optList.appendChild(row);
+      rowRefs.push({ row, val: o.id, isReject: false });
+    });
+
+    const skipRow = el('label', undefined, 'opt-row');
+    const skipRadio = el('input');
+    skipRadio.type = 'radio';
+    skipRadio.name = radioName;
+    skipRadio.onchange = () => {
+      decisions[f.id].status = 'reject';
+      decisions[f.id].option = '';
+      decisions[f.id].optionLabel = '';
+      refreshForkUI();
+    };
+    const skipBody = el('div', zh ? '暂不改动此项（保持现状）' : 'Skip / Keep current behavior unchanged', 'opt-body');
+    skipBody.style.color = 'var(--muted)';
+    skipRow.append(skipRadio, skipBody);
+    optList.appendChild(skipRow);
+    rowRefs.push({ row: skipRow, val: '', isReject: true });
+
+    card.appendChild(optList);
+
+    const noteIn = el('input', undefined, 'note-input');
+    noteIn.placeholder = zh ? '补充想法或折中要求（可选）' : 'Optional note or custom instruction';
+    noteIn.oninput = () => { decisions[f.id].note = noteIn.value; };
+    card.appendChild(noteIn);
+
+    const evDet = el('details', undefined, 'sub-drawer');
+    evDet.appendChild(el('summary', zh ? '查看走查原图定位钉与完整推导' : 'Inspect screenshot pin & full walkthrough evidence'));
+    evDet.appendChild(renderEvidenceGrid(f, f.id, false));
+    card.appendChild(evDet);
+
+    refreshForkUI(false);
+    sForks.appendChild(card);
   });
 }
 
+if (factRows.length) {
+  const fCard = el('div', undefined, 'fact-card');
+  fCard.appendChild(el('h3', zh
+    ? `附：界面数据打架待核实清单（共 ${factRows.length} 处，需核对数据源）`
+    : `Surface Data Contradictions to Verify (${factRows.length})`));
+  const ft = el('table');
+  const fh = el('tr');
+  (zh ? ['数据项', '界面观察到的矛盾', '待确认问题', '你的口径批注（可选）'] : ['Topic', 'Observed Surface Conflict', 'Question', 'Owner Note (optional)'])
+    .forEach(h => fh.appendChild(el('th', h)));
+  ft.appendChild(fh);
+  factRows.forEach((crow, cidx) => {
+    const tr = el('tr');
+    tr.appendChild(el('td', crow.topic || ''));
+    tr.appendChild(el('td', crow.conflict || ''));
+    tr.appendChild(el('td', crow.question_for_owner || ''));
+    const tdIn = el('td');
+    const inp = el('input', undefined, 'note-input');
+    inp.placeholder = zh ? '例如：以 A 页为准' : 'e.g. Screen A is authoritative';
+    inp.oninput = () => { factNotes[cidx] = inp.value; };
+    tdIn.appendChild(inp);
+    tr.appendChild(tdIn);
+    ft.appendChild(tr);
+  });
+  fCard.appendChild(ft);
+  sForks.appendChild(fCard);
+}
+
+// 3. Layer 3: Compact Pre-Selected Obvious Fix Bundle
+const sBundle = document.getElementById('sec-bundle');
+const bHead = el('div', undefined, 'bundle-header');
+const bTitle = el('h2', '');
+bTitle.style.margin = '0';
+const bTools = el('div', undefined, 'bundle-tools');
+const btnAll = el('button', zh ? '全选' : 'Select all', 'btn-mini');
+const btnNone = el('button', zh ? '全部取消' : 'Clear all', 'btn-mini');
+bTools.append(btnAll, btnNone);
+bHead.append(bTitle, bTools);
+sBundle.appendChild(bHead);
+
+const bundleCheckboxes = [];
+bundleFindings.forEach(f => {
+  decisions[f.id] = { status: 'accept', option: '', optionLabel: '', note: '' };
+  const det = el('details', undefined, 'bundle-item');
+  const sum = el('summary');
+  const cbWrap = el('span', undefined, 'cb-hit');
+  const cb = el('input');
+  cb.type = 'checkbox';
+  cb.checked = true;
+  cbWrap.onclick = e => {
+    e.stopPropagation();
+    if (e.target !== cb) {
+      cb.checked = !cb.checked;
+      cb.dispatchEvent(new Event('change'));
+    }
+  };
+  cb.onchange = () => {
+    decisions[f.id].status = cb.checked ? 'accept' : 'reject';
+    det.classList.toggle('unchecked', !cb.checked);
+    updateSummary();
+  };
+  cbWrap.appendChild(cb);
+  bundleCheckboxes.push({ cb, det, id: f.id });
+
+  const sev = el('span', (f.severity || 'low').toUpperCase(), 'badge sev-' + (f.severity || 'low'));
+  const main = el('div', undefined, 'bundle-main');
+  main.appendChild(el('strong', f.id + ' · ' + f.title));
+  if (f.one_line_summary && f.one_line_summary !== f.title) {
+    main.appendChild(el('span', ' — ' + f.one_line_summary, 'bundle-summary-text'));
+  }
+  const hint = el('span', zh ? '看图与详情 ▸' : 'Screenshot & details ▸', 'expand-hint');
+  sum.append(cbWrap, sev, main, hint);
+  det.appendChild(sum);
+
+  const body = el('div', undefined, 'bundle-detail');
+  body.appendChild(renderEvidenceGrid(f, f.id, true));
+  det.appendChild(body);
+  sBundle.appendChild(det);
+});
+
+if (!bundleFindings.length) {
+  bTools.style.display = 'none';
+  sBundle.appendChild(el('p', zh ? '无额外打包修复项。' : 'No additional bundled fixes.', 'subtitle'));
+}
+
+btnAll.onclick = () => {
+  bundleCheckboxes.forEach(({ cb, det, id }) => {
+    cb.checked = true;
+    decisions[id].status = 'accept';
+    det.classList.remove('unchecked');
+  });
+  updateSummary();
+};
+btnNone.onclick = () => {
+  bundleCheckboxes.forEach(({ cb, det, id }) => {
+    cb.checked = false;
+    decisions[id].status = 'reject';
+    det.classList.add('unchecked');
+  });
+  updateSummary();
+};
+
+// 4. Unvalidated Reserve (unchecked by default)
+if (unvalFindings.length) {
+  const sUnval = document.getElementById('sec-unval');
+  sUnval.style.display = 'block';
+  sUnval.appendChild(el('h2', zh
+    ? `待人工复核保留项 [Unvalidated]（共 ${unvalFindings.length} 项，默认不勾选）`
+    : `Unvalidated Reserve (${unvalFindings.length} — unchecked by default)`));
+  unvalFindings.forEach(f => {
+    decisions[f.id] = { status: 'undecided', option: '', optionLabel: '', note: '' };
+    const det = el('details', undefined, 'bundle-item unchecked');
+    const sum = el('summary');
+    const cbWrap = el('span', undefined, 'cb-hit');
+    const cb = el('input');
+    cb.type = 'checkbox';
+    cb.checked = false;
+    cbWrap.onclick = e => {
+      e.stopPropagation();
+      if (e.target !== cb) {
+        cb.checked = !cb.checked;
+        cb.dispatchEvent(new Event('change'));
+      }
+    };
+    cb.onchange = () => {
+      decisions[f.id].status = cb.checked ? 'accept' : 'undecided';
+      det.classList.toggle('unchecked', !cb.checked);
+      updateSummary();
+    };
+    cbWrap.appendChild(cb);
+    const badge = el('span', 'UNVALIDATED', 'badge unval');
+    const main = el('div', undefined, 'bundle-main');
+    main.appendChild(el('strong', f.id + ' · ' + f.title));
+    const hint = el('span', zh ? '查看原因 ▸' : 'Details ▸', 'expand-hint');
+    sum.append(cbWrap, badge, main, hint);
+    det.appendChild(sum);
+    const body = el('div', undefined, 'bundle-detail');
+    body.appendChild(renderEvidenceGrid(f, f.id, true));
+    det.appendChild(body);
+    sUnval.appendChild(det);
+  });
+}
+
+// 5. Folded Walkthrough Ledger & Auditor Overrides
+const sLedger = document.getElementById('sec-ledger');
+const lDet = el('details');
+if (!allFindings.length) lDet.open = true;
+const ovCount = (R.audit_overrides || []).length;
+lDet.appendChild(el('summary', zh
+  ? `展开走查底账：${(R.roles || []).length} 个角色轨迹统计` + (ovCount ? ` · ${ovCount} 处独立看图纠偏` : '')
+  : `View walkthrough ledger: ${(R.roles || []).length} role outcomes` + (ovCount ? ` · ${ovCount} screenshot audit overrides` : '')));
+lDet.querySelector('summary').style.cursor = 'pointer';
+lDet.querySelector('summary').style.fontWeight = '600';
+
+const ledgerBody = el('div');
+ledgerBody.style.marginTop = '14px';
+const rt = el('table');
+const rh = el('tr');
+(zh ? ['角色', '步数', '摩擦计数', '静态画面', '结局'] : ['Role', 'Steps', 'Friction', 'Static screens', 'Outcome'])
+  .forEach(h => rh.appendChild(el('th', h)));
+rt.appendChild(rh);
+(R.roles || []).forEach(r => {
+  const tr = el('tr');
+  [r.name + ' (' + r.id + ')', r.step_count + '/' + R.max_steps, String(r.friction_count), String(r.screen_count), r.status]
+    .forEach(v => tr.appendChild(el('td', v)));
+  rt.appendChild(tr);
+});
+ledgerBody.appendChild(rt);
+
+if (ovCount) {
+  ledgerBody.appendChild(el('h3', zh ? '独立看图核查纠偏（防伪顺畅）' : 'Independent Screenshot Audit Overrides'));
+  const oul = el('ul');
+  R.audit_overrides.forEach(o => {
+    const li = el('li');
+    li.appendChild(el('strong', (o.step_id || '?') + ': '));
+    li.appendChild(document.createTextNode(o.reason || ''));
+    oul.appendChild(li);
+  });
+  ledgerBody.appendChild(oul);
+}
+lDet.appendChild(ledgerBody);
+sLedger.appendChild(lDet);
+
 function updateSummary() {
-  const vals = Object.values(decisions);
-  const acc = vals.filter(v => v.status === 'accept').length;
-  const rej = vals.filter(v => v.status === 'reject').length;
+  const forkAcc = forkFindings.filter(f => decisions[f.id].status === 'accept').length;
+  const forkRej = forkFindings.filter(f => decisions[f.id].status === 'reject').length;
+  const bunAcc = bundleFindings.filter(f => decisions[f.id].status === 'accept').length;
+  bTitle.textContent = zh
+    ? `3. 默认一并落实的无争议修复包（已勾选 ${bunAcc} / ${bundleFindings.length}）`
+    : `3. Pre-Selected Obvious Fix Bundle (${bunAcc} / ${bundleFindings.length} selected)`;
   document.getElementById('dec-summary').textContent = zh
-    ? `已拍板：采纳 ${acc} · 不做 ${rej} · 未决 ${vals.length - acc - rej}`
-    : `Decisions: ${acc} accepted · ${rej} rejected · ${vals.length - acc - rej} undecided`;
+    ? `关键分叉：采纳 ${forkAcc} / 跳过 ${forkRej} · 无争议修复包：${bunAcc}/${bundleFindings.length} 项`
+    : `Key forks: ${forkAcc} accepted / ${forkRej} skipped · Fix bundle: ${bunAcc}/${bundleFindings.length}`;
 }
 updateSummary();
+
+const protoCheck = document.getElementById('proto-check');
+document.getElementById('proto-label').textContent = zh ? '采纳后出交互原型' : 'Build prototype from accepted';
+
+function buildDecisionsMarkdown() {
+  const lines = ['# ' + R.title + (zh ? ' — 拍板清单' : ' — Decisions'), ''];
+  allFindings.forEach(f => {
+    const d = decisions[f.id] || { status: 'undecided', option: '', optionLabel: '', note: '' };
+    const statusTag = d.status === 'accept' && d.option
+      ? `ACCEPT:${d.option}`
+      : d.status.toUpperCase();
+    const parts = [];
+    if (d.status === 'accept' && d.option && d.optionLabel) {
+      parts.push((zh ? `选 ${d.option}: ` : `Option ${d.option}: `) + String(d.optionLabel).replace(/\s+/g, ' ').trim());
+    }
+    const cleanNote = String(d.note || '').replace(/\s+/g, ' ').trim();
+    if (cleanNote) parts.push((zh ? '批注: ' : 'Note: ') + cleanNote);
+    const suffix = parts.length ? ' — ' + parts.join(' | ') : '';
+    const cleanTitle = String(f.title || '').replace(/\s+/g, ' ').trim();
+    lines.push(`- [${statusTag}] **${f.id}** (${f.action_type}): ${cleanTitle}${suffix}`);
+  });
+
+  const answeredFacts = factRows
+    .map((crow, idx) => [crow, String(factNotes[idx] || '').replace(/\s+/g, ' ').trim()])
+    .filter(([, note]) => note.length > 0);
+  if (answeredFacts.length) {
+    lines.push('', zh ? '## 数据口径核对' : '## Data Source Clarifications');
+    answeredFacts.forEach(([crow, note]) => {
+      const cleanTopic = String(crow.topic || '').replace(/\s+/g, ' ').trim();
+      lines.push(`- **${cleanTopic}**: ${note}`);
+    });
+  }
+
+  lines.push('');
+  if (protoCheck.checked) {
+    lines.push(zh
+      ? '## 下一步\n- [PROTOTYPE] 请按上述拍板结果生成独立交互原型 `prototype.html`。'
+      : '## Next Step\n- [PROTOTYPE] Build a standalone interactive `prototype.html` from the accepted decisions above.');
+  } else {
+    lines.push(zh
+      ? '## 下一步\n- [REPORT_ONLY] 已确认上述拍板结果，跳过原型直接进入下一步。'
+      : '## Next Step\n- [REPORT_ONLY] Decisions confirmed; skip prototype generation.');
+  }
+  return lines.join('\n') + '\n';
+}
+
+const copyBtn = document.getElementById('copy-btn');
+const copyFallback = document.getElementById('copy-fallback');
+const copyFallbackMsg = document.getElementById('copy-fallback-msg');
+const copyFallbackTa = document.getElementById('copy-fallback-ta');
+const copyDefault = zh ? '复制给对话' : 'Copy for chat';
+copyBtn.textContent = copyDefault;
+copyBtn.onclick = async () => {
+  const md = buildDecisionsMarkdown();
+  let copied = false;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    try {
+      await navigator.clipboard.writeText(md);
+      copied = true;
+    } catch (_) {
+      copied = false;
+    }
+  }
+  if (!copied) {
+    const ta = document.createElement('textarea');
+    ta.value = md;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    try {
+      ta.focus();
+      ta.select();
+      copied = Boolean(document.execCommand && document.execCommand('copy'));
+    } catch (_) {
+      copied = false;
+    } finally {
+      document.body.removeChild(ta);
+    }
+  }
+  if (copied) {
+    copyFallback.style.display = 'none';
+    copyBtn.textContent = zh ? '已复制' : 'Copied';
+    setTimeout(() => { copyBtn.textContent = copyDefault; }, 1800);
+  } else {
+    copyFallbackMsg.textContent = zh
+      ? '当前环境限制了自动写剪贴板，已为你全选下方拍板文本，按 Cmd/Ctrl+C 即可复制：'
+      : 'Clipboard access is restricted here; press Cmd/Ctrl+C to copy the pre-selected text below:';
+    copyFallbackTa.value = md;
+    copyFallback.style.display = 'block';
+    copyFallbackTa.focus();
+    copyFallbackTa.select();
+    copyBtn.textContent = zh ? '请复制下方文本框' : 'Copy from box below';
+    setTimeout(() => { copyBtn.textContent = copyDefault; }, 2600);
+  }
+};
 
 const expBtn = document.getElementById('export-btn');
 expBtn.textContent = zh ? '导出 decisions.md' : 'Export decisions.md';
 expBtn.onclick = () => {
-  const lines = ['# ' + R.title + (zh ? ' — 拍板清单' : ' — Decisions'), ''];
-  (R.findings || []).forEach(f => {
-    const d = decisions[f.id] || { status: 'undecided', note: '' };
-    lines.push(`- [${d.status.toUpperCase()}] **${f.id}** (${f.action_type}): ${f.title}${d.note ? ' — ' + d.note : ''}`);
-  });
-  const blob = new Blob([lines.join('\n') + '\n'], { type: 'text/markdown;charset=utf-8' });
+  const blob = new Blob([buildDecisionsMarkdown()], { type: 'text/markdown;charset=utf-8' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = 'decisions.md';

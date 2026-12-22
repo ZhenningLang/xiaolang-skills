@@ -37,7 +37,9 @@ audit: "3. 独立核查与减法方案（双锚点：交互步 step_id 或静态
 
 gate: "结构化把关（Gate 5）\n禁把加说明/加 tooltip 当独立修法；首屏提拔高权重项必填挤掉谁\n校验不过带现场截图退修 1 次，再不过标 [Unvalidated] 留给用户拍板" { class: changed }
 
-report: "4-5. 同构报告 report.md (SSOT) + report.html\n0-100% 归一化叠标原图 + 改后注意力卡（<=3 落点 + 减法去向表）-> 导出 decisions.md" { class: new }
+report: "4. 三层渐进决策报告（report.html + report.md 施工底稿）\n① 置顶 Before->After 新蓝图与好设计  ② 仅 2-4 道 A/B 分叉单选题 + 数据核对表\n③ 无争议修复默认全选折叠成一行（点开看叠标原图）+ 聊天汇报硬控一屏" { class: new }
+
+proto: "5. 可选交互改版原型（须用户同意并确认采纳项后才生成）\n调 prototype-brief 冻结采纳/排除/好设计保护 -> 仓库外独立离线 prototype.html\n（带状态切换与改项对照栏 + 1440x900 截屏视觉自检；绝不改业务源码）" { class: changed }
 
 inp -> setup { class: hero }
 setup -> blind: "各角色盲写预期" { class: hero }
@@ -46,3 +48,4 @@ sim -> audit: "汇入轨迹、原图与静态画面" { class: hero }
 audit -> gate: "结构化校验"
 gate -> audit: "带截图退修 1 次"
 audit -> report: "过关或带标保留" { class: hero }
+report -> proto: "用户拍板同意出原型" { class: hero }

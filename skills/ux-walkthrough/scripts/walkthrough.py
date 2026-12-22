@@ -12,6 +12,7 @@ Enforces the five cross-host gates:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import html
 import json
@@ -24,12 +25,19 @@ import webbrowser
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from typing import Iterator
 from urllib.parse import urlparse
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows fallback
+    fcntl = None  # type: ignore[assignment]
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 ROLE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 SCREEN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$")
+OPTION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,15}$")
 
 VALID_MODES = {"live", "screenshot-pack"}
 VALID_SAMPLE_MODES = {"multi", "single"}
@@ -144,16 +152,43 @@ def load_json(path: Path) -> dict | list:
 
 def save_json(path: Path, data: dict | list) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    payload = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    tmp_path = path.parent / f".{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp"
+    try:
+        tmp_path.write_text(payload, encoding="utf-8")
+        os.replace(tmp_path, path)
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+
+
+@contextlib.contextmanager
+def state_lock(run_dir: Path) -> Iterator[None]:
+    """Serialize multi-process read-modify-write updates on <run-dir>/state.json."""
+    run_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = run_dir / ".state.lock"
+    with lock_path.open("a+", encoding="utf-8") as fh:
+        if fcntl is not None:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            if fcntl is not None:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
 
 def embed_json_for_script(data: dict | list) -> str:
-    """Serialize JSON safely for inline <script type='application/json'>."""
+    """Serialize JSON safely for inline <script type='application/json'> (RFC 8259 valid)."""
     return (
         json.dumps(data, ensure_ascii=False)
         .replace("</", "<\\/")
-        .replace("<!--", "<\\!--")
+        .replace("<!--", "\\u003c!--")
     )
+
+
+def md_cell(val: object) -> str:
+    """Escape pipe characters and collapse newlines inside a GFM table cell."""
+    return re.sub(r"\s+", " ", str(val or "")).replace("|", "\\|").strip()
 
 
 def verify_png(path: Path) -> str | None:
@@ -261,10 +296,11 @@ def cmd_init(args: argparse.Namespace) -> int:
         }
 
     shared_account = bool(cfg.get("shared_account", True))
+    mutable_backend = bool(cfg.get("mutable_backend", True))
     exec_mode = str(cfg.get("execution_mode", "serial")).strip()
     if exec_mode not in VALID_EXEC_MODES:
         return fail(f"invalid execution_mode {exec_mode!r}")
-    if shared_account and len(role_order) > 1:
+    if shared_account and mutable_backend and len(role_order) > 1:
         exec_mode = "serial"
 
     default_iso = "tier4_screenshot_pack" if mode == "screenshot-pack" else "tier2_cli_browser"
@@ -302,6 +338,7 @@ def cmd_init(args: argparse.Namespace) -> int:
         "forbidden_actions": [str(x).strip() for x in cfg.get("forbidden_actions", []) if str(x).strip()],
         "sample_notes": str(cfg.get("sample_notes", "")).strip(),
         "shared_account": shared_account,
+        "mutable_backend": mutable_backend,
         "execution_mode": exec_mode,
         "isolation_level": isolation,
         "max_steps": max_steps,
@@ -373,8 +410,13 @@ def apply_setup_confirmation(state: dict, payload: dict) -> None:
         state["single_sample_reason"] = str(payload["single_sample_reason"]).strip()
     if "shared_account" in payload:
         state["shared_account"] = bool(payload["shared_account"])
+    if "mutable_backend" in payload:
+        state["mutable_backend"] = bool(payload["mutable_backend"])
     if "execution_mode" in payload and payload["execution_mode"] in VALID_EXEC_MODES:
-        state["execution_mode"] = "serial" if (state["shared_account"] and len(state["role_order"]) > 1) else payload["execution_mode"]
+        state["execution_mode"] = payload["execution_mode"]
+    force_serial = state["shared_account"] and state.get("mutable_backend", True) and len(state["role_order"]) > 1
+    if force_serial:
+        state["execution_mode"] = "serial"
     if "notes" in payload:
         state["setup_notes"] = str(payload["notes"]).strip()
     state["setup_confirmed"] = True
@@ -383,15 +425,16 @@ def apply_setup_confirmation(state: dict, payload: dict) -> None:
 
 def cmd_confirm_setup(args: argparse.Namespace) -> int:
     run_dir = Path(args.dir).resolve()
-    state = load_json(run_dir / "state.json")
     try:
         payload = read_json_input(args.json, args.file)
     except Exception as exc:
         return fail(f"invalid confirmation JSON: {exc}")
-    apply_setup_confirmation(state, payload)
-    if state["sample_mode"] == "single" and not state["single_sample_reason"]:
-        return fail("sample_mode='single' requires a non-empty single_sample_reason.")
-    save_json(run_dir / "state.json", state)
+    with state_lock(run_dir):
+        state = load_json(run_dir / "state.json")
+        apply_setup_confirmation(state, payload)
+        if state["sample_mode"] == "single" and not state["single_sample_reason"]:
+            return fail("sample_mode='single' requires a non-empty single_sample_reason.")
+        save_json(run_dir / "state.json", state)
     print(json.dumps({"ok": True, "setup_confirmed": True, "execution_mode": state["execution_mode"]}, ensure_ascii=False))
     return 0
 
@@ -551,15 +594,15 @@ def build_walkthrough_prompt(run_dir: Path, state: dict, rid: str) -> str:
         f"Locked mental script (read first): {rdir / 'mental_script.json'}\n"
         f"Sample rule: {sample_note}\n"
         f"{extra_notes_block}"
-        f"Team-locked business rules (evaluate clarity, do not attack the rule itself):\n{rules_block}\n"
+        f"Team-locked business rules (respect as constraints; never demand top banners announcing two unrelated subsystems are separate):\n{rules_block}\n"
         f"Read-only mutation boundaries (open modals to inspect defaults, ALWAYS Cancel/Esc before final submit):\n{forbid_block}\n\n"
-        "Step protocol (1 step = 1 semantic user sub-goal; always pipe JSON via stdin so '$' is never expanded):\n"
+        "Step protocol (1 step = 1 semantic user sub-goal; always pipe JSON via <<'EOF' stdin; inside single-quoted <<'EOF' NEVER escape '$' as '\\$' — write plain '$40.02' so JSON stays valid):\n"
         f"1. Before acting: python3 {script_path} intent --dir {run_dir} --role {rid} --json - <<'EOF'\n"
         '   {"will_do": "...", "expect_see": "...", "expect_next_at": "..."}\n'
         "   EOF\n"
         f"2. Perform the action in a 1440x900 viewport, capture full PNG to {rdir / 'shots'}/S01.png, and inspect the PNG.\n"
         f"3. After acting: python3 {script_path} observe --dir {run_dir} --role {rid} --json - <<'EOF'\n"
-        '   {"token": "<token>", "screenshot": "<png>", "url": "<url>", "main_body_linked": "yes|no|novel_self_evident|na", '
+        '   {"token": "<token>", "screenshot": "<png>", "url": "<url>", "main_body_linked": "yes|no|novel_self_evident (REQUIRED on S01; \'na\' is FORBIDDEN on S01 and used ONLY on S02+!)", '
         '"outcome_matched": "yes|no", "next_at_hand": "yes|no|done", "needed_crutch": "yes|no", '
         '"self_rescue": "na|rescued|blocked", "actual_summary": "..."}\n'
         "   EOF\n"
@@ -575,14 +618,7 @@ def build_walkthrough_prompt(run_dir: Path, state: dict, rid: str) -> str:
 
 def cmd_lock_script(args: argparse.Namespace) -> int:
     run_dir = Path(args.dir).resolve()
-    state = load_json(run_dir / "state.json")
     rid = args.role
-    if rid not in state["roles"]:
-        return fail(f"unknown role {rid!r}")
-    role = state["roles"][rid]
-    if role.get("mental_script_sha256"):
-        return fail(f"mental script for role {rid!r} is already locked.")
-
     try:
         data = read_json_input(args.json, args.file)
     except Exception as exc:
@@ -598,14 +634,21 @@ def cmd_lock_script(args: argparse.Namespace) -> int:
     canonical = json.dumps(data, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
     sha = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     rdir = role_dir(run_dir, rid)
-    (rdir / "mental_script.json").write_text(canonical, encoding="utf-8")
 
-    role["mental_script_sha256"] = sha
-    role["status"] = "script_locked"
-    save_json(run_dir / "state.json", state)
+    with state_lock(run_dir):
+        state = load_json(run_dir / "state.json")
+        if rid not in state["roles"]:
+            return fail(f"unknown role {rid!r}")
+        role = state["roles"][rid]
+        if role.get("mental_script_sha256"):
+            return fail(f"mental script for role {rid!r} is already locked.")
+        (rdir / "mental_script.json").write_text(canonical, encoding="utf-8")
+        role["mental_script_sha256"] = sha
+        role["status"] = "script_locked"
+        save_json(run_dir / "state.json", state)
+        wt_prompt = rdir / "walkthrough_prompt.txt"
+        wt_prompt.write_text(build_walkthrough_prompt(run_dir, state, rid), encoding="utf-8")
 
-    wt_prompt = rdir / "walkthrough_prompt.txt"
-    wt_prompt.write_text(build_walkthrough_prompt(run_dir, state, rid), encoding="utf-8")
     print(
         json.dumps(
             {"ok": True, "role": rid, "sha256": sha, "walkthrough_prompt": str(wt_prompt)},
@@ -617,21 +660,7 @@ def cmd_lock_script(args: argparse.Namespace) -> int:
 
 def cmd_intent(args: argparse.Namespace) -> int:
     run_dir = Path(args.dir).resolve()
-    state = load_json(run_dir / "state.json")
     rid = args.role
-    if rid not in state["roles"]:
-        return fail(f"unknown role {rid!r}")
-    role = state["roles"][rid]
-    if not role.get("mental_script_sha256"):
-        return fail(f"cannot log intent before locking mental script for role {rid!r}.")
-
-    rdir = role_dir(run_dir, rid)
-    pending_path = rdir / "pending_intent.json"
-    if pending_path.exists():
-        return fail(f"role {rid!r} has an unobserved pending intent; call observe first.")
-    if role["step_count"] >= state["max_steps"]:
-        return fail(f"role {rid!r} reached max_steps ({state['max_steps']}).")
-
     if args.json is not None or args.file is not None:
         try:
             payload = read_json_input(args.json, args.file)
@@ -649,35 +678,40 @@ def cmd_intent(args: argparse.Namespace) -> int:
         if len(val) < 4 or val.lower() in VAGUE_EXPECTATIONS:
             return fail(f"field '{fname}' is too short or vague: {val!r}")
 
-    step_num = role["step_count"] + 1
-    token = f"tok_{secrets.token_hex(6)}"
-    pending = {
-        "role": rid,
-        "step_id": f"S{step_num:02d}",
-        "step_num": step_num,
-        "token": token,
-        "intent_at": now_iso(),
-        "will_do": will_do,
-        "expect_see": expect_see,
-        "expect_next_at": expect_next_at,
-    }
-    save_json(pending_path, pending)
+    with state_lock(run_dir):
+        state = load_json(run_dir / "state.json")
+        if rid not in state["roles"]:
+            return fail(f"unknown role {rid!r}")
+        role = state["roles"][rid]
+        if not role.get("mental_script_sha256"):
+            return fail(f"cannot log intent before locking mental script for role {rid!r}.")
+        rdir = role_dir(run_dir, rid)
+        pending_path = rdir / "pending_intent.json"
+        if pending_path.exists():
+            return fail(f"role {rid!r} has an unobserved pending intent; call observe first.")
+        if role["step_count"] >= state["max_steps"]:
+            return fail(f"role {rid!r} reached max_steps ({state['max_steps']}).")
+
+        step_num = role["step_count"] + 1
+        token = f"tok_{secrets.token_hex(6)}"
+        pending = {
+            "role": rid,
+            "step_id": f"S{step_num:02d}",
+            "step_num": step_num,
+            "token": token,
+            "intent_at": now_iso(),
+            "will_do": will_do,
+            "expect_see": expect_see,
+            "expect_next_at": expect_next_at,
+        }
+        save_json(pending_path, pending)
     print(json.dumps({"ok": True, "role": rid, "step_id": pending["step_id"], "token": token}, ensure_ascii=False))
     return 0
 
 
 def cmd_observe(args: argparse.Namespace) -> int:
     run_dir = Path(args.dir).resolve()
-    state = load_json(run_dir / "state.json")
     rid = args.role
-    if rid not in state["roles"]:
-        return fail(f"unknown role {rid!r}")
-    role = state["roles"][rid]
-    rdir = role_dir(run_dir, rid)
-    pending_path = rdir / "pending_intent.json"
-    if not pending_path.exists():
-        return fail(f"no pending intent for role {rid!r}; call intent first.")
-    pending = load_json(pending_path)
 
     if args.json is not None or args.file is not None:
         try:
@@ -697,9 +731,6 @@ def cmd_observe(args: argparse.Namespace) -> int:
             "actual_summary": args.actual_summary,
         }
 
-    if str(payload.get("token", "")) != pending["token"]:
-        return fail("token mismatch against pending intent.")
-
     shot_raw = str(payload.get("screenshot", "")).strip()
     if not shot_raw:
         return fail("observe requires 'screenshot' path.")
@@ -716,13 +747,6 @@ def cmd_observe(args: argparse.Namespace) -> int:
     summary = str(payload.get("actual_summary", "")).strip()
     cur_url = str(payload.get("url", "")).strip()
 
-    if pending["step_num"] == 1:
-        if mbl not in {"yes", "no", "novel_self_evident"}:
-            return fail("step S01 requires main_body_linked in {'yes', 'no', 'novel_self_evident'}.")
-    else:
-        if mbl not in {"yes", "no", "na", "novel_self_evident"}:
-            return fail(f"invalid main_body_linked {mbl!r}")
-
     if om not in {"yes", "no"}:
         return fail("outcome_matched must be 'yes' or 'no'.")
     if nah not in {"yes", "no", "done"}:
@@ -734,72 +758,86 @@ def cmd_observe(args: argparse.Namespace) -> int:
     if not summary:
         return fail("actual_summary must be non-empty.")
 
-    reasons = []
-    if mbl == "no":
-        reasons.append("main_body_unlinked")
-    if om == "no":
-        reasons.append("outcome_mismatch")
-    if nah == "no":
-        reasons.append("next_not_at_hand")
-    if nc == "yes":
-        reasons.append("needed_crutch_or_detour")
-    if sr == "blocked":
-        reasons.append("self_rescue_blocked")
+    with state_lock(run_dir):
+        state = load_json(run_dir / "state.json")
+        if rid not in state["roles"]:
+            return fail(f"unknown role {rid!r}")
+        role = state["roles"][rid]
+        rdir = role_dir(run_dir, rid)
+        pending_path = rdir / "pending_intent.json"
+        if not pending_path.exists():
+            return fail(f"no pending intent for role {rid!r}; call intent first.")
+        pending = load_json(pending_path)
 
-    step_friction = len(reasons)
-    record = {
-        **pending,
-        "observed_at": now_iso(),
-        "url": cur_url,
-        "screenshot": str(shot_path),
-        "main_body_linked": mbl,
-        "outcome_matched": om,
-        "next_at_hand": nah,
-        "needed_crutch": nc,
-        "self_rescue": sr,
-        "actual_summary": summary,
-        "friction_reasons": reasons,
-        "step_friction": step_friction,
-    }
-    with (rdir / "trace.jsonl").open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(record, ensure_ascii=False) + "\n")
-    pending_path.unlink()
+        if str(payload.get("token", "")) != pending["token"]:
+            return fail("token mismatch against pending intent.")
 
-    role["step_count"] = pending["step_num"]
-    role["friction_count"] += step_friction
-    if sr == "blocked":
-        role["status"] = "blocked"
-    elif nah == "done":
-        role["status"] = "completed_effortless" if role["friction_count"] == 0 else "completed_struggled"
-    else:
-        role["status"] = "in_progress"
-    save_json(run_dir / "state.json", state)
+        if pending["step_num"] == 1:
+            if mbl not in {"yes", "no", "novel_self_evident"}:
+                return fail("step S01 requires main_body_linked in {'yes', 'no', 'novel_self_evident'}.")
+        else:
+            if mbl not in {"yes", "no", "na", "novel_self_evident"}:
+                return fail(f"invalid main_body_linked {mbl!r}")
 
-    print(
-        json.dumps(
-            {
-                "ok": True,
-                "role": rid,
-                "step_id": record["step_id"],
-                "step_friction": step_friction,
-                "friction_reasons": reasons,
-                "total_friction": role["friction_count"],
-                "steps_used": role["step_count"],
-                "steps_left": state["max_steps"] - role["step_count"],
-                "status": role["status"],
-            },
-            ensure_ascii=False,
-        )
-    )
+        reasons = []
+        if mbl == "no":
+            reasons.append("main_body_unlinked")
+        if om == "no":
+            reasons.append("outcome_mismatch")
+        if nah == "no":
+            reasons.append("next_not_at_hand")
+        if nc == "yes":
+            reasons.append("needed_crutch_or_detour")
+        if sr == "blocked":
+            reasons.append("self_rescue_blocked")
+
+        step_friction = len(reasons)
+        record = {
+            **pending,
+            "observed_at": now_iso(),
+            "url": cur_url,
+            "screenshot": str(shot_path),
+            "main_body_linked": mbl,
+            "outcome_matched": om,
+            "next_at_hand": nah,
+            "needed_crutch": nc,
+            "self_rescue": sr,
+            "actual_summary": summary,
+            "friction_reasons": reasons,
+            "step_friction": step_friction,
+        }
+        with (rdir / "trace.jsonl").open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+        pending_path.unlink()
+
+        role["step_count"] = pending["step_num"]
+        role["friction_count"] += step_friction
+        if sr == "blocked":
+            role["status"] = "blocked"
+        elif nah == "done":
+            role["status"] = "completed_effortless" if role["friction_count"] == 0 else "completed_struggled"
+        else:
+            role["status"] = "in_progress"
+        save_json(run_dir / "state.json", state)
+        resp = {
+            "ok": True,
+            "role": rid,
+            "step_id": record["step_id"],
+            "step_friction": step_friction,
+            "friction_reasons": reasons,
+            "total_friction": role["friction_count"],
+            "steps_used": role["step_count"],
+            "steps_left": state["max_steps"] - role["step_count"],
+            "status": role["status"],
+        }
+
+    print(json.dumps(resp, ensure_ascii=False))
     return 0
 
 
 def cmd_register_screen(args: argparse.Namespace) -> int:
     run_dir = Path(args.dir).resolve()
-    state = load_json(run_dir / "state.json")
     rid = args.role
-    if rid not in state["roles"]:
-        return fail(f"unknown role {rid!r}")
 
     if args.json is not None or args.file is not None:
         try:
@@ -826,26 +864,30 @@ def cmd_register_screen(args: argparse.Namespace) -> int:
     if not quote:
         return fail("register-screen requires non-empty 'verbatim_quote'.")
 
-    rdir = role_dir(run_dir, rid)
-    screens_path = rdir / "screens.json"
-    screens = load_json(screens_path) if screens_path.exists() else []
-    if any(s["screen_id"] == sid for s in screens):
-        return fail(f"duplicate screen_id {sid!r} for role {rid!r}")
+    with state_lock(run_dir):
+        state = load_json(run_dir / "state.json")
+        if rid not in state["roles"]:
+            return fail(f"unknown role {rid!r}")
+        rdir = role_dir(run_dir, rid)
+        screens_path = rdir / "screens.json"
+        screens = load_json(screens_path) if screens_path.exists() else []
+        if any(s["screen_id"] == sid for s in screens):
+            return fail(f"duplicate screen_id {sid!r} for role {rid!r}")
 
-    screens.append(
-        {
-            "role": rid,
-            "screen_id": sid,
-            "captured_at": now_iso(),
-            "url": str(payload.get("url", "")).strip(),
-            "screenshot": str(shot_path),
-            "kind": str(payload.get("kind", "static_observation")).strip() or "static_observation",
-            "verbatim_quote": quote,
-        }
-    )
-    save_json(screens_path, screens)
-    state["roles"][rid]["screen_count"] = len(screens)
-    save_json(run_dir / "state.json", state)
+        screens.append(
+            {
+                "role": rid,
+                "screen_id": sid,
+                "captured_at": now_iso(),
+                "url": str(payload.get("url", "")).strip(),
+                "screenshot": str(shot_path),
+                "kind": str(payload.get("kind", "static_observation")).strip() or "static_observation",
+                "verbatim_quote": quote,
+            }
+        )
+        save_json(screens_path, screens)
+        state["roles"][rid]["screen_count"] = len(screens)
+        save_json(run_dir / "state.json", state)
     print(json.dumps({"ok": True, "role": rid, "screen_id": sid, "screen_count": len(screens)}, ensure_ascii=False))
     return 0
 
@@ -963,12 +1005,41 @@ def validate_single_finding(
             except Exception:
                 errs.append("pin requires numeric x_pct and y_pct")
 
+    needs_dec = item.get("needs_owner_decision")
+    dec_opts = item.get("decision_options")
+    if needs_dec is not None and not isinstance(needs_dec, bool):
+        errs.append("'needs_owner_decision' must be a boolean when provided")
+    if needs_dec is False and action in {"hide_advanced", "exception_inline_cue"}:
+        errs.append(
+            f"{action} cannot set needs_owner_decision=false; folding/hiding existing UI or adding an exception cue requires an explicit owner decision fork"
+        )
+    if needs_dec is True:
+        if not str(item.get("decision_question", "")).strip():
+            errs.append("needs_owner_decision=true requires non-empty 'decision_question'")
+        if not isinstance(dec_opts, list) or not (2 <= len(dec_opts) <= 3):
+            errs.append("needs_owner_decision=true requires 2 or 3 'decision_options'")
+    if dec_opts is not None and not (needs_dec is False and isinstance(dec_opts, list) and len(dec_opts) == 0):
+        if not isinstance(dec_opts, list) or not (2 <= len(dec_opts) <= 3):
+            errs.append("'decision_options' must be a list of 2 or 3 option objects when provided (or [] when needs_owner_decision=false)")
+        else:
+            seen_opt_ids: set[str] = set()
+            for oi, opt in enumerate(dec_opts):
+                oid = str(opt.get("id", "")).strip() if isinstance(opt, dict) else ""
+                olabel = str(opt.get("label", "")).strip() if isinstance(opt, dict) else ""
+                if not oid or not olabel:
+                    errs.append(f"decision_options[{oi}] requires non-empty 'id' and 'label'")
+                elif not OPTION_ID_RE.match(oid):
+                    errs.append(f"decision_options[{oi}] id {oid!r} must match [A-Za-z0-9][A-Za-z0-9_-]{{0,15}} (e.g. 'A', 'B')")
+                elif oid.upper() in seen_opt_ids:
+                    errs.append(f"duplicate decision_options id {oid!r}")
+                else:
+                    seen_opt_ids.add(oid.upper())
+
     return [f"{fid}: {e}" for e in errs], ev_record
 
 
 def cmd_check_findings(args: argparse.Namespace) -> int:
     run_dir = Path(args.dir).resolve()
-    state = load_json(run_dir / "state.json")
     findings_path = Path(args.findings).resolve()
     try:
         payload = load_json(findings_path)
@@ -977,116 +1048,155 @@ def cmd_check_findings(args: argparse.Namespace) -> int:
     if not isinstance(payload, dict):
         return fail("findings JSON must be an object.")
 
-    steps_idx, screens_idx = collect_evidence_index(run_dir, state)
-    top_errors: list[str] = []
+    with state_lock(run_dir):
+        state = load_json(run_dir / "state.json")
+        steps_idx, screens_idx = collect_evidence_index(run_dir, state)
+        core_top_errors: list[str] = []
+        optional_top_errors: list[str] = []
 
-    if not isinstance(payload.get("preserved_good_designs"), list):
-        top_errors.append("missing top-level 'preserved_good_designs' list")
-    if not isinstance(payload.get("audit_overrides"), list):
-        top_errors.append("missing top-level 'audit_overrides' list (use [] if none)")
-    raw_findings = payload.get("findings")
-    if not isinstance(raw_findings, list):
-        top_errors.append("missing top-level 'findings' list")
-        raw_findings = []
+        if not isinstance(payload.get("preserved_good_designs"), list):
+            core_top_errors.append("missing top-level 'preserved_good_designs' list")
+        if not isinstance(payload.get("audit_overrides"), list):
+            core_top_errors.append("missing top-level 'audit_overrides' list (use [] if none)")
+        raw_findings = payload.get("findings")
+        if not isinstance(raw_findings, list):
+            core_top_errors.append("missing top-level 'findings' list")
+            raw_findings = []
 
-    cards = payload.get("attention_cards", [])
-    if cards is not None:
-        if not isinstance(cards, list):
-            top_errors.append("'attention_cards' must be a list when provided")
-        else:
-            for i, card in enumerate(cards):
-                if not isinstance(card, dict):
-                    top_errors.append(f"attention_cards[{i}] must be an object")
-                    continue
-                focals = card.get("after_top_focal_points", [])
-                if not isinstance(focals, list) or not (1 <= len(focals) <= 3):
-                    top_errors.append(f"attention_cards[{i}] must have 1 to 3 'after_top_focal_points'")
-                if not str(card.get("core_question", "")).strip():
-                    top_errors.append(f"attention_cards[{i}] missing 'core_question'")
+        cards = payload.get("attention_cards", [])
+        if cards is not None:
+            if not isinstance(cards, list):
+                core_top_errors.append("'attention_cards' must be a list when provided")
+            else:
+                for i, card in enumerate(cards):
+                    if not isinstance(card, dict):
+                        core_top_errors.append(f"attention_cards[{i}] must be an object")
+                        continue
+                    focals = card.get("after_top_focal_points", [])
+                    if not isinstance(focals, list) or not (1 <= len(focals) <= 3):
+                        core_top_errors.append(f"attention_cards[{i}] must have 1 to 3 'after_top_focal_points'")
+                    if not str(card.get("core_question", "")).strip():
+                        core_top_errors.append(f"attention_cards[{i}] missing 'core_question'")
 
-    finding_errors: list[str] = []
-    retry_screenshots: list[str] = []
-    enriched_findings: list[dict] = []
+        blueprint_errors: list[str] = []
+        blueprint = payload.get("redesign_blueprint")
+        if blueprint is not None:
+            if not isinstance(blueprint, dict):
+                blueprint_errors.append("'redesign_blueprint' must be an object when provided")
+            else:
+                if not str(blueprint.get("headline", "")).strip():
+                    blueprint_errors.append("redesign_blueprint requires non-empty 'headline'")
+                ba_rows = blueprint.get("before_after")
+                if not isinstance(ba_rows, list) or (len(raw_findings) > 0 and len(ba_rows) == 0):
+                    blueprint_errors.append("redesign_blueprint requires non-empty 'before_after' list when findings exist")
+                elif isinstance(ba_rows, list):
+                    for bi, row in enumerate(ba_rows):
+                        if not isinstance(row, dict) or not str(row.get("before", "")).strip() or not str(row.get("after", "")).strip():
+                            blueprint_errors.append(f"redesign_blueprint.before_after[{bi}] requires non-empty 'before' and 'after'")
+        optional_top_errors.extend(blueprint_errors)
 
-    for item in raw_findings:
-        if not isinstance(item, dict):
-            finding_errors.append("finding entry must be an object")
-            continue
-        errs, ev_rec = validate_single_finding(item, steps_idx, screens_idx)
-        copy_item = dict(item)
-        if ev_rec and ev_rec.get("screenshot"):
-            copy_item["_resolved_screenshot"] = ev_rec["screenshot"]
-            copy_item["_resolved_url"] = ev_rec.get("url", "")
-        if errs:
-            finding_errors.extend(errs)
-            copy_item["unvalidated"] = True
-            copy_item["validation_errors"] = errs
+        contradiction_errors: list[str] = []
+        valid_contradictions: list[dict] = []
+        contradictions = payload.get("fact_contradictions")
+        if contradictions is not None:
+            if not isinstance(contradictions, list):
+                contradiction_errors.append("'fact_contradictions' must be a list when provided")
+            else:
+                for ci, crow in enumerate(contradictions):
+                    if not isinstance(crow, dict) or not str(crow.get("topic", "")).strip() or not str(crow.get("conflict", "")).strip():
+                        contradiction_errors.append(f"fact_contradictions[{ci}] requires non-empty 'topic' and 'conflict'")
+                    else:
+                        valid_contradictions.append(crow)
+        optional_top_errors.extend(contradiction_errors)
+
+        finding_errors: list[str] = []
+        retry_screenshots: list[str] = []
+        enriched_findings: list[dict] = []
+
+        for item in raw_findings:
+            if not isinstance(item, dict):
+                finding_errors.append("finding entry must be an object")
+                continue
+            errs, ev_rec = validate_single_finding(item, steps_idx, screens_idx)
+            copy_item = dict(item)
             if ev_rec and ev_rec.get("screenshot"):
-                retry_screenshots.append(ev_rec["screenshot"])
-        else:
-            copy_item["unvalidated"] = False
-            copy_item["validation_errors"] = []
-        enriched_findings.append(copy_item)
+                copy_item["_resolved_screenshot"] = ev_rec["screenshot"]
+                copy_item["_resolved_url"] = ev_rec.get("url", "")
+            if errs:
+                finding_errors.extend(errs)
+                copy_item["unvalidated"] = True
+                copy_item["validation_errors"] = errs
+                if ev_rec and ev_rec.get("screenshot"):
+                    retry_screenshots.append(ev_rec["screenshot"])
+            else:
+                copy_item["unvalidated"] = False
+                copy_item["validation_errors"] = []
+            enriched_findings.append(copy_item)
 
-    all_errors = top_errors + finding_errors
-    state["audit_check_attempts"] = int(state.get("audit_check_attempts", 0)) + 1
+        top_errors = core_top_errors + optional_top_errors
+        all_errors = top_errors + finding_errors
+        state["audit_check_attempts"] = int(state.get("audit_check_attempts", 0)) + 1
 
-    if not all_errors:
-        validated = dict(payload)
-        validated["findings"] = enriched_findings
-        validated["validated_at"] = now_iso()
-        validated["unvalidated_count"] = 0
-        save_json(run_dir / "audit" / "findings_validated.json", validated)
-        state["audit_status"] = "passed"
-        save_json(run_dir / "state.json", state)
-        print(
-            json.dumps(
-                {
-                    "ok": True,
-                    "attempts": state["audit_check_attempts"],
-                    "finding_count": len(enriched_findings),
-                    "unvalidated_count": 0,
-                    "errors": [],
-                },
-                ensure_ascii=False,
-                indent=2,
+        if not all_errors:
+            validated = dict(payload)
+            validated["findings"] = enriched_findings
+            validated["validated_at"] = now_iso()
+            validated["unvalidated_count"] = 0
+            save_json(run_dir / "audit" / "findings_validated.json", validated)
+            state["audit_status"] = "passed"
+            save_json(run_dir / "state.json", state)
+            print(
+                json.dumps(
+                    {
+                        "ok": True,
+                        "attempts": state["audit_check_attempts"],
+                        "finding_count": len(enriched_findings),
+                        "unvalidated_count": 0,
+                        "errors": [],
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
             )
-        )
-        return 0
+            return 0
 
-    if args.accept_unvalidated and not top_errors and state["audit_check_attempts"] >= 2:
-        validated = dict(payload)
-        validated["findings"] = enriched_findings
-        validated["validated_at"] = now_iso()
-        unval_count = sum(1 for f in enriched_findings if f.get("unvalidated"))
-        validated["unvalidated_count"] = unval_count
-        save_json(run_dir / "audit" / "findings_validated.json", validated)
-        state["audit_status"] = "passed_with_unvalidated"
-        save_json(run_dir / "state.json", state)
-        print(
-            json.dumps(
-                {
-                    "ok": True,
-                    "accepted_with_unvalidated": True,
-                    "attempts": state["audit_check_attempts"],
-                    "finding_count": len(enriched_findings),
-                    "unvalidated_count": unval_count,
-                    "errors": finding_errors,
-                },
-                ensure_ascii=False,
-                indent=2,
+        if args.accept_unvalidated and not core_top_errors and state["audit_check_attempts"] >= 2:
+            validated = dict(payload)
+            if blueprint_errors:
+                validated.pop("redesign_blueprint", None)
+            if contradiction_errors:
+                validated["fact_contradictions"] = valid_contradictions
+            validated["findings"] = enriched_findings
+            validated["validated_at"] = now_iso()
+            unval_count = sum(1 for f in enriched_findings if f.get("unvalidated"))
+            validated["unvalidated_count"] = unval_count
+            save_json(run_dir / "audit" / "findings_validated.json", validated)
+            state["audit_status"] = "passed_with_unvalidated"
+            save_json(run_dir / "state.json", state)
+            print(
+                json.dumps(
+                    {
+                        "ok": True,
+                        "accepted_with_unvalidated": True,
+                        "attempts": state["audit_check_attempts"],
+                        "finding_count": len(enriched_findings),
+                        "unvalidated_count": unval_count,
+                        "errors": optional_top_errors + finding_errors,
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
             )
-        )
-        return 0
+            return 0
 
-    save_json(run_dir / "state.json", state)
+        save_json(run_dir / "state.json", state)
     print(
         json.dumps(
             {
                 "ok": False,
                 "attempts": state["audit_check_attempts"],
                 "can_retry": state["audit_check_attempts"] < 2,
-                "can_accept_unvalidated": (not top_errors) and state["audit_check_attempts"] >= 1,
+                "can_accept_unvalidated": (not core_top_errors) and state["audit_check_attempts"] >= 1,
                 "error_count": len(all_errors),
                 "errors": all_errors,
                 "context_screenshots": sorted(set(retry_screenshots)),
@@ -1107,19 +1217,125 @@ def rel_path(from_dir: Path, target: str) -> str:
         return target
 
 
+def shorten_plain(text: str, limit: int) -> str:
+    clean = re.sub(r"\s+", " ", re.sub(r"[*`]+", "", (text or ""))).strip()
+    if not clean:
+        return ""
+    for sep in ("。", "；", ". ", "; "):
+        pos = clean.find(sep)
+        if 8 <= pos < limit:
+            return clean[: pos + (1 if sep in {"。", "；"} else 0)].strip()
+    return clean if len(clean) <= limit else clean[: limit - 1].rstrip() + "…"
+
+
+def normalize_finding_for_decision(f: dict, lang: str) -> dict:
+    zh = lang == "zh"
+    fc = dict(f)
+    one_line = str(fc.get("one_line_summary", "")).strip()
+    if not one_line:
+        one_line = shorten_plain(str(fc.get("fix_proposal", "")), 58 if zh else 96)
+    fc["one_line_summary"] = one_line
+
+    if fc.get("unvalidated"):
+        fc["is_fork"] = False
+        fc["decision_question"] = ""
+        fc["decision_options"] = []
+        return fc
+
+    raw_opts = fc.get("decision_options")
+    has_opts = isinstance(raw_opts, list) and len(raw_opts) >= 2
+    if isinstance(fc.get("needs_owner_decision"), bool):
+        is_fork = bool(fc["needs_owner_decision"])
+    else:
+        is_fork = has_opts or fc.get("action_type") in {"hide_advanced", "exception_inline_cue"}
+
+    fc["is_fork"] = is_fork
+    if is_fork:
+        q = str(fc.get("decision_question", "")).strip()
+        if not q:
+            q = (
+                f"是否按建议调整「{fc.get('title', '')}」？"
+                if zh
+                else f"How should we handle \"{fc.get('title', '')}\"?"
+            )
+        fc["decision_question"] = q
+        if has_opts:
+            norm_opts = []
+            has_rec = any(bool(o.get("recommended")) for o in raw_opts if isinstance(o, dict))
+            for idx, o in enumerate(raw_opts):
+                if not isinstance(o, dict):
+                    continue
+                norm_opts.append(
+                    {
+                        "id": str(o.get("id", chr(65 + idx))).strip(),
+                        "label": str(o.get("label", "")).strip(),
+                        "recommended": bool(o.get("recommended")) if has_rec else (idx == 0),
+                    }
+                )
+            fc["decision_options"] = norm_opts
+        else:
+            fc["decision_options"] = [
+                {
+                    "id": "A",
+                    "label": one_line or str(fc.get("title", "")),
+                    "recommended": True,
+                },
+                {
+                    "id": "B",
+                    "label": "保留当前同屏呈现方式，暂不收纳或拆分" if zh else "Keep current on-screen layout without hiding or splitting",
+                    "recommended": False,
+                    "keep_current": True,
+                },
+            ]
+    else:
+        fc["decision_question"] = ""
+        fc["decision_options"] = []
+    return fc
+
+
+def synthesize_blueprint(validated: dict, lang: str) -> dict:
+    zh = lang == "zh"
+    bp = validated.get("redesign_blueprint")
+    if isinstance(bp, dict) and str(bp.get("headline", "")).strip() and isinstance(bp.get("before_after"), list):
+        return bp
+    cards = validated.get("attention_cards", [])
+    rows = []
+    for c in cards:
+        if not isinstance(c, dict):
+            continue
+        focals = " · ".join(str(x) for x in c.get("after_top_focal_points", [])[:3])
+        rows.append(
+            {
+                "before": str(c.get("page", "Screen")),
+                "after": focals or str(c.get("page", "Screen")),
+                "core_job": str(c.get("core_question", "")),
+            }
+        )
+    headline = (
+        "按六步减法阶梯收敛视觉底噪、对齐核心对象主键，并将关键下一步挪到手边。"
+        if zh
+        else "Cut visual noise, align around primary objects, and bring next actions to hand."
+    )
+    return {"headline": headline, "before_after": rows}
+
+
 def build_report_markdown(run_dir: Path, state: dict, validated: dict) -> str:
     lang = state["lang"]
     zh = lang == "zh"
     labels = ACTION_LABELS[lang]
-    findings = validated.get("findings", [])
+    raw_findings = [normalize_finding_for_decision(f, lang) for f in validated.get("findings", [])]
     valid_findings = sorted(
-        [f for f in findings if not f.get("unvalidated")],
+        [f for f in raw_findings if not f.get("unvalidated")],
         key=lambda f: (SEVERITY_ORDER.get(str(f.get("severity", "low")).lower(), 9), str(f.get("id", ""))),
     )
-    unval_findings = [f for f in findings if f.get("unvalidated")]
+    fork_findings = [f for f in valid_findings if f.get("is_fork")]
+    bundle_findings = [f for f in valid_findings if not f.get("is_fork")]
+    unval_findings = [f for f in raw_findings if f.get("unvalidated")]
     overrides = validated.get("audit_overrides", [])
     preserved = validated.get("preserved_good_designs", [])
     cards = validated.get("attention_cards", [])
+    blueprint = synthesize_blueprint(validated, lang)
+    contradictions = [c for c in validated.get("fact_contradictions", []) if isinstance(c, dict)]
 
     lines: list[str] = []
     lines.append(f"# {state['title']} — {'黑盒认知走查报告' if zh else 'Black-Box Walkthrough Report'}")
@@ -1134,15 +1350,96 @@ def build_report_markdown(run_dir: Path, state: dict, validated: dict) -> str:
     if state["urls"]:
         lines.append(f"- **{'入口网址' if zh else 'Entry URL(s)'}**: {', '.join(state['urls'])}")
     lines.append(
-        f"- **{'统计' if zh else 'Counts'}**: {len(valid_findings)} {'项过检发现' if zh else 'validated findings'}, "
-        f"{len(unval_findings)} {'项待裁决 [Unvalidated]' if zh else 'unvalidated'}, "
+        f"- **{'拍板概览' if zh else 'Decision overview'}**: "
+        f"{len(fork_findings)} {'项关键分叉待拍板' if zh else 'key decisions needed'}, "
+        f"{len(bundle_findings)} {'项无争议修复默认打包' if zh else 'obvious fixes pre-selected'}, "
         f"{len(preserved)} {'项保留好设计' if zh else 'preserved good designs'}, "
-        f"{len(overrides)} {'项独立看图纠偏' if zh else 'screenshot audit overrides'}"
+        f"{len(overrides)} {'项独立看图纠偏' if zh else 'screenshot audit overrides'}, "
+        f"{len(unval_findings)} {'项待裁决 [Unvalidated]' if zh else 'unvalidated'}"
     )
     lines.append("")
 
-    # Role outcomes
-    lines.append(f"## {'1. 角色走查结果' if zh else '1. Role Walkthrough Outcomes'}")
+    # Layer 1: Blueprint & Preserved Good Designs
+    lines.append(f"## {'1. 新方案全景蓝图（Before → After）' if zh else '1. Redesign Blueprint (Before → After)'}")
+    lines.append("")
+    if blueprint.get("headline"):
+        lines.append(f"> **{blueprint['headline']}**")
+        lines.append("")
+    if blueprint.get("before_after"):
+        lines.append(
+            "| 现状（改前） | 新方案（改后） | 一眼解决的核心问题 |"
+            if zh
+            else "| Current (Before) | Redesigned (After) | Core Job Solved |"
+        )
+        lines.append("|:---|:---|:---|")
+        for row in blueprint["before_after"]:
+            lines.append(
+                f"| {md_cell(row.get('before', ''))} | {md_cell(row.get('after', ''))} | {md_cell(row.get('core_job', ''))} |"
+            )
+        lines.append("")
+
+    lines.append(f"### {'保留的 0 摩擦好设计（绝不误删）' if zh else 'Preserved Good Designs (Do Not Prune)'}")
+    lines.append("")
+    if not preserved:
+        lines.append("_None recorded._" if not zh else "_未登记。_")
+    else:
+        for p in preserved:
+            lines.append(f"- **{p.get('area', '')}**: {p.get('why_keep', '')}")
+    lines.append("")
+
+    # Layer 2: Key Decisions & Fact Contradictions
+    lines.append(
+        f"## {'2. 需你拍板的关键分叉' if zh else '2. Key Product Decisions Needed'} ({len(fork_findings)})"
+    )
+    lines.append("")
+    if not fork_findings:
+        lines.append(
+            "_本次无路线分叉，全部改进均为无争议体验与防呆修复。_"
+            if zh
+            else "_No product-direction forks; all findings are straightforward UX and safety fixes._"
+        )
+        lines.append("")
+    else:
+        for idx, f in enumerate(fork_findings, 1):
+            lines.append(f"### {'拍板' if zh else 'Decision'} {idx} · `{f['id']}` {f['decision_question']}")
+            for opt in f.get("decision_options", []):
+                rec_tag = (" **（推荐，默认预选）**" if zh else " **(Recommended default)**") if opt.get("recommended") else ""
+                lines.append(f"- **Option {opt['id']}**: {opt['label']}{rec_tag}")
+            lines.append("")
+
+    if contradictions:
+        lines.append(f"### {'附：界面数据打架待核实清单（需核对数据源）' if zh else 'Surface Fact Contradictions (Data Check Needed)'}")
+        lines.append("")
+        lines.append(
+            "| 数据主题 | 界面矛盾事实 | 待确认口径 |"
+            if zh
+            else "| Topic | Surface Conflict Observed | Question for Owner |"
+        )
+        lines.append("|:---|:---|:---|")
+        for crow in contradictions:
+            lines.append(
+                f"| {md_cell(crow.get('topic', ''))} | {md_cell(crow.get('conflict', ''))} | {md_cell(crow.get('question_for_owner', ''))} |"
+            )
+        lines.append("")
+
+    # Layer 3: Compact Pre-selected Bundle
+    lines.append(
+        f"## {'3. 默认一并落实的无争议修复包' if zh else '3. Pre-Selected Obvious Fix Bundle'} ({len(bundle_findings)})"
+    )
+    lines.append("")
+    if not bundle_findings:
+        lines.append("_无。_" if zh else "_None._")
+    else:
+        for f in bundle_findings:
+            lines.append(f"- [x] **`{f['id']}`** [{f['severity'].upper()}] **{f['title']}** — {f['one_line_summary']}")
+    lines.append("")
+
+    # Layer 4: Full Engineering & Walkthrough Evidence SSOT
+    lines.append("---")
+    lines.append("")
+    lines.append(f"## {'4. 完整走查底账与施工底稿（SSOT）' if zh else '4. Full Walkthrough Evidence & Implementation SSOT'}")
+    lines.append("")
+    lines.append(f"### {'4.1 角色走查结果' if zh else '4.1 Role Walkthrough Outcomes'}")
     lines.append("")
     lines.append(
         "| 角色 | 步数 | 摩擦计数 | 静态画面 | 结局 |"
@@ -1153,37 +1450,27 @@ def build_report_markdown(run_dir: Path, state: dict, validated: dict) -> str:
     for rid in state["role_order"]:
         r = state["roles"][rid]
         lines.append(
-            f"| {r['name']} (`{rid}`) | {r['step_count']}/{state['max_steps']} | "
+            f"| {md_cell(r['name'])} (`{rid}`) | {r['step_count']}/{state['max_steps']} | "
             f"{r['friction_count']} | {r['screen_count']} | `{r['status']}` |"
         )
     lines.append("")
 
-    # Preserved good designs
-    lines.append(f"## {'2. 0 摩擦好设计与必须保留的能力' if zh else '2. Preserved Good Designs (Do Not Prune)'}")
-    lines.append("")
-    if not preserved:
-        lines.append("_None recorded._" if not zh else "_未登记。_")
-    else:
-        for p in preserved:
-            lines.append(f"- **{p.get('area', '')}**: {p.get('why_keep', '')}")
-    lines.append("")
-
-    # Auditor overrides
     if overrides:
-        lines.append(f"## {'3. 独立看图核查纠偏（防伪顺畅）' if zh else '3. Independent Screenshot Audit Overrides'}")
+        lines.append(f"### {'4.2 独立看图核查纠偏（防伪顺畅）' if zh else '4.2 Independent Screenshot Audit Overrides'}")
         lines.append("")
         for ov in overrides:
             lines.append(f"- **`{ov.get('step_id', '?')}`**: {ov.get('reason', '')}")
         lines.append("")
 
-    # Validated findings
-    sec_num = 4 if overrides else 3
-    lines.append(f"## {sec_num}. {'结构化问题与减法改法' if zh else 'Validated Findings & Subtraction Fixes'}")
+    lines.append(f"### {'4.3 逐条取证与结构改法明细' if zh else '4.3 Detailed Validated Findings & Subtraction Fixes'}")
     lines.append("")
     for f in valid_findings:
         act_label = labels.get(f["action_type"], f["action_type"])
-        lines.append(f"### {f['id']} [{f['severity'].upper()}] {f['title']}")
+        kind_tag = (" · [关键分叉]" if zh else " · [Key Fork]") if f.get("is_fork") else ""
+        lines.append(f"#### {f['id']} [{f['severity'].upper()}]{kind_tag} {f['title']}")
         lines.append("")
+        if f.get("one_line_summary"):
+            lines.append(f"- **{'一句话改法' if zh else 'One-line fix'}**: {f['one_line_summary']}")
         anchor = f"`{f['evidence_type']}:{f['evidence_id']}`"
         shot_rel = rel_path(run_dir, f.get("_resolved_screenshot", ""))
         shot_part = f" · [{Path(shot_rel).name}]({shot_rel})" if shot_rel else ""
@@ -1205,13 +1492,11 @@ def build_report_markdown(run_dir: Path, state: dict, validated: dict) -> str:
             lines.append(f"- **{'黑盒诚实标注' if zh else 'Honesty tag'}**: {f['honesty_tag']}")
         lines.append("")
 
-    # Attention cards
     if cards:
-        sec_num += 1
-        lines.append(f"## {sec_num}. {'改后注意力与减法去向卡' if zh else 'Before/After Attention Cards'}")
+        lines.append(f"### {'4.4 改后注意力与减法去向卡' if zh else '4.4 Before/After Attention Cards'}")
         lines.append("")
         for card in cards:
-            lines.append(f"### {card.get('page', 'Screen')}")
+            lines.append(f"#### {card.get('page', 'Screen')}")
             lines.append("")
             lines.append(f"- **{'本页唯一核心问题' if zh else 'Core question'}**: {card.get('core_question', '')}")
             lines.append(f"- **{'改后首屏前 3 视觉落点' if zh else 'After: top <=3 focal points'}**:")
@@ -1223,13 +1508,11 @@ def build_report_markdown(run_dir: Path, state: dict, validated: dict) -> str:
                 lines.append("| 现有元素 | 去向动作 | 落点说明 |" if zh else "| Current element | Action | Destination |")
                 lines.append("|:---|:---|:---|")
                 for d in disps:
-                    lines.append(f"| {d.get('element', '')} | {d.get('action', '')} | {d.get('destination', '')} |")
+                    lines.append(f"| {md_cell(d.get('element', ''))} | {md_cell(d.get('action', ''))} | {md_cell(d.get('destination', ''))} |")
             lines.append("")
 
-    # Unvalidated reserve
     if unval_findings:
-        sec_num += 1
-        lines.append(f"## {sec_num}. {'未过机检保留项 [Unvalidated]' if zh else 'Unvalidated Findings (Human Review Required)'}")
+        lines.append(f"### {'4.5 未过机检保留项 [Unvalidated]' if zh else '4.5 Unvalidated Findings (Human Review Required)'}")
         lines.append("")
         for f in unval_findings:
             reasons = "; ".join(f.get("validation_errors", []))
@@ -1251,10 +1534,10 @@ def cmd_build_report(args: argparse.Namespace) -> int:
     md_path = run_dir / "report.md"
     md_path.write_text(report_md, encoding="utf-8")
 
-    # Prepare isomorphic payload for report.html
+    # Prepare isomorphic 3-layer decision payload for report.html
     findings_for_html = []
     for f in validated.get("findings", []):
-        fc = dict(f)
+        fc = normalize_finding_for_decision(f, state["lang"])
         fc["screenshot_rel"] = rel_path(run_dir, f.get("_resolved_screenshot", ""))
         fc["action_label"] = ACTION_LABELS[state["lang"]].get(f.get("action_type", ""), f.get("action_type", ""))
         findings_for_html.append(fc)
@@ -1262,10 +1545,14 @@ def cmd_build_report(args: argparse.Namespace) -> int:
     findings_for_html.sort(
         key=lambda f: (
             1 if f.get("unvalidated") else 0,
+            0 if f.get("is_fork") else 1,
             SEVERITY_ORDER.get(str(f.get("severity", "low")).lower(), 9),
             str(f.get("id", "")),
         )
     )
+
+    blueprint = synthesize_blueprint(validated, state["lang"])
+    contradictions = [c for c in validated.get("fact_contradictions", []) if isinstance(c, dict)]
 
     report_payload = {
         "title": state["title"],
@@ -1278,6 +1565,8 @@ def cmd_build_report(args: argparse.Namespace) -> int:
         "urls": state["urls"],
         "roles": [state["roles"][rid] for rid in state["role_order"]],
         "max_steps": state["max_steps"],
+        "redesign_blueprint": blueprint,
+        "fact_contradictions": contradictions,
         "preserved_good_designs": validated.get("preserved_good_designs", []),
         "audit_overrides": validated.get("audit_overrides", []),
         "findings": findings_for_html,
@@ -1291,13 +1580,18 @@ def cmd_build_report(args: argparse.Namespace) -> int:
     html_path = run_dir / "report.html"
     html_path.write_text(html_out, encoding="utf-8")
 
+    fork_count = sum(1 for f in findings_for_html if not f.get("unvalidated") and f.get("is_fork"))
+    bundle_count = sum(1 for f in findings_for_html if not f.get("unvalidated") and not f.get("is_fork"))
+
     print(
         json.dumps(
             {
                 "ok": True,
                 "report_md": str(md_path),
                 "report_html": str(html_path),
-                "validated_findings": sum(1 for f in findings_for_html if not f.get("unvalidated")),
+                "validated_findings": fork_count + bundle_count,
+                "fork_findings": fork_count,
+                "bundled_findings": bundle_count,
                 "unvalidated_findings": sum(1 for f in findings_for_html if f.get("unvalidated")),
             },
             ensure_ascii=False,
@@ -1329,9 +1623,16 @@ def cmd_audit_prompt(args: argparse.Namespace) -> int:
     )
     lang_line = "Write all report strings in Chinese (zh)." if state["lang"] == "zh" else "Write all report strings in English (en)."
     findings_out = run_dir / "audit" / "findings.json"
+    if state["lang"] == "zh":
+        lang_banned = [x for x in PATCH_PHRASES_BANNED if any("\u4e00" <= ch <= "\u9fff" for ch in x)][:8]
+        en_banned = [x for x in PATCH_PHRASES_BANNED if x.isascii()][:3]
+        banned_preview = ", ".join(repr(x) for x in (lang_banned + en_banned))
+    else:
+        en_banned = [x for x in PATCH_PHRASES_BANNED if x.isascii()]
+        banned_preview = ", ".join(repr(x) for x in en_banned)
     prompt = (
         "You are the Stage 3 independent screenshot auditor for `ux-walkthrough`.\n"
-        "NEVER read any target application source code, git history, or JS bundles.\n"
+        "NEVER read any target application source code, git history, or JS bundles (and do not waste turns reading walkthrough.py source).\n"
         f"{lang_line}\n\n"
         "Read these two reference guides first:\n"
         f"- {skill_dir / 'references' / 'design-lenses.md'}\n"
@@ -1344,16 +1645,37 @@ def cmd_audit_prompt(args: argparse.Namespace) -> int:
         "1. Inspect the full-viewport PNG screenshots (all friction steps plus a sample of claimed 0-friction steps) "
         "against `trace.jsonl` to catch softened self-reports (`audit_overrides`).\n"
         "2. Explicitly protect effortless 0-friction flows and essential capabilities in `preserved_good_designs`.\n"
-        f"3. Write `{findings_out}` matching this exact JSON schema ({multi_role_note}):\n"
+        "   - Anti-lazy-tab-split rule: always test Step 2 (`combine` — re-keying flattened `N entities x M flows` rows onto the `N` primary business entities with aligned multi-flow columns) BEFORE jumping to Step 3 (`hide_advanced` tab-splitting). When pixels leave genuine ambiguity between unified cross-flow monitoring (`combine`) and an infrequent leftover (`hide_advanced`), mark `needs_owner_decision: true` and offer both options in `decision_options`.\n"
+        "3. Prevent human cognitive overload by separating the **Decision Layer** from **Evidence Details**:\n"
+        "   - Fill `redesign_blueprint` (`headline` + `before_after` rows) so a busy product owner grasps what the redesigned UI looks like in 15 seconds (plain words, zero F-IDs or academic terms).\n"
+        "   - Extract cross-page/intra-page data mismatches into `fact_contradictions` (compact rows).\n"
+        "   - Give EVERY finding a jargon-free `one_line_summary` (`<=45` Chinese chars or `<=85` English chars).\n"
+        "   - Set `needs_owner_decision: true` ONLY on **genuine product-direction forks** (target **2 to 4 items**, max 5!) with a plain `decision_question` and 2–3 concrete `decision_options` (one marked `recommended: true`). Set `needs_owner_decision: false` on all obvious safety fixes, de-cluttering, layout fixes, and missing affordances so they enter the pre-selected fix bundle automatically. **Hard guardrail**: NEVER set `needs_owner_decision: false` on `hide_advanced` or `exception_inline_cue` (Gate 5 rejects it), and never silently fold or demote a live data-bound topology/flow diagram without an explicit owner decision fork.\n"
+        "   - Anti-regression rules from production trials: (a) never demand a top banner announcing two unrelated subsystems in `locked_rules` are separate; (b) when merging pages into detail tabs (`combine`), strip repeated header/status cards from child tabs, fold hollow 1–2-field tabs into the main view, and link bidirectionally to canonical peer pages instead of cloning duplicate sub-tabs; (c) separate live runtime failures (red/amber row accent, sorted to top) from non-urgent version/metadata reminders (muted inline text).\n"
+        f"   - Banned additive-patch phrases in non-delete/non-exception `fix_proposal`: {banned_preview}, etc.\n"
+        f"4. Write `{findings_out}` matching this exact JSON schema ({multi_role_note}):\n"
         "```json\n"
         "{\n"
+        '  "redesign_blueprint": {\n'
+        '    "headline": "Plain 1-sentence picture of the redesigned product experience",\n'
+        '    "before_after": [\n'
+        '      {"before": "Old scattered tabs / cluttered screen", "after": "New unified screen or layout", "core_job": "What the user sees & does in 3s"}\n'
+        "    ]\n"
+        "  },\n"
+        '  "fact_contradictions": [\n'
+        '    {"topic": "Short metric/list name", "conflict": "Screen A shows X vs Screen B shows Y", "question_for_owner": "Which source is authoritative?"}\n'
+        "  ],\n"
         '  "audit_overrides": [{"step_id": "oncall:S05", "reason": "Screenshot shows ..."}],\n'
         '  "preserved_good_designs": [{"area": "...", "why_keep": "..."}],\n'
         '  "findings": [\n'
         "    {\n"
         '      "id": "F01",\n'
         '      "title": "Short specific title",\n'
+        '      "one_line_summary": "Plain 1-sentence change summary without academic jargon",\n'
         '      "severity": "high|medium|low",\n'
+        '      "needs_owner_decision": false,\n'
+        '      "decision_question": "Required only when needs_owner_decision=true (omit or empty when false)",\n'
+        '      "decision_options": [],\n'
         '      "role": "<role-id>",\n'
         '      "evidence_type": "step|screen",\n'
         '      "evidence_id": "S01 or SCR01",\n'
@@ -1361,7 +1683,7 @@ def cmd_audit_prompt(args: argparse.Namespace) -> int:
         '      "cognitive_mechanism": "e.g. Preattentive collapse / Banner blindness / Working memory overload",\n'
         '      "what_user_experienced": "Expected vs actual and why it caused friction",\n'
         '      "action_type": "delete_noise|combine|hide_advanced|displace_to_system|rearrange_to_hand|rename_or_constrain|exception_inline_cue",\n'
-        '      "fix_proposal": "Structural subtraction fix (no standalone tooltip/explanation patches)",\n'
+        '      "fix_proposal": "Detailed structural subtraction fix for engineering execution",\n'
         '      "promotes_to_primary_viewport": false,\n'
         '      "fills_missing_state": false,\n'
         '      "replaces_or_demotes": "Required when promotes_to_primary_viewport=true and fills_missing_state=false",\n'
@@ -1380,7 +1702,7 @@ def cmd_audit_prompt(args: argparse.Namespace) -> int:
         "  ]\n"
         "}\n"
         "```\n"
-        "4. Validate with Gate 5:\n"
+        "5. Validate with Gate 5:\n"
         f"   python3 {script_path} check-findings --dir {run_dir} --findings {findings_out}\n"
         "   If validation fails, revise once with screenshot context and rerun (on a second failure, run with --accept-unvalidated).\n"
     )
@@ -1388,6 +1710,562 @@ def cmd_audit_prompt(args: argparse.Namespace) -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(prompt, encoding="utf-8")
     print(json.dumps({"ok": True, "audit_prompt": str(out)}, ensure_ascii=False))
+    return 0
+
+
+def extract_note_from_rest(rest: str, title: str, has_option: bool) -> str:
+    body = rest.strip()
+    clean_title = title.strip()
+    if clean_title and body.startswith(clean_title):
+        tail = body[len(clean_title) :].strip()
+        if not tail:
+            return ""
+        if tail.startswith("—"):
+            suffix = tail[1:].strip()
+        else:
+            return ""
+    else:
+        if " — " not in body:
+            return ""
+        _, suffix = body.split(" — ", 1)
+        suffix = suffix.strip()
+
+    for sep in (" | 批注:", " | Note:", " | note:"):
+        if sep in suffix:
+            return suffix.split(sep, 1)[1].strip()
+    for pref in ("批注:", "Note:", "note:"):
+        if suffix.startswith(pref):
+            return suffix[len(pref) :].strip()
+    if has_option and re.match(r"^(?:选|Option)\s+[A-Za-z0-9_-]+\s*:", suffix, re.IGNORECASE):
+        if " | " in suffix:
+            return suffix.split(" | ", 1)[1].strip()
+        return ""
+    return suffix
+
+
+def parse_decisions_file(
+    path: Path,
+    findings_by_id: dict[str, dict] | None = None,
+) -> dict[str, object]:
+    text = path.read_text(encoding="utf-8")
+    stripped = text.strip()
+    status_map: dict[str, str] = {}
+    notes_map: dict[str, str] = {}
+    option_map: dict[str, str] = {}
+    fact_clarifications: list[dict[str, str]] = []
+    next_step_mode = ""
+
+    if stripped.startswith("{"):
+        data = json.loads(stripped)
+        if not isinstance(data, dict) or not data:
+            raise ValueError("JSON decisions file must be a non-empty object mapping finding id to status or {status, note, option}")
+        for fid, val in data.items():
+            key = str(fid).strip()
+            if key in {"_fact_clarifications", "_next_step"}:
+                continue
+            if isinstance(val, str):
+                st = val.strip().lower()
+                note = ""
+                opt = ""
+            elif isinstance(val, dict):
+                st = str(val.get("status", "")).strip().lower()
+                note = str(val.get("note", "")).strip()
+                opt = str(val.get("option", "")).strip()
+            else:
+                raise ValueError(f"invalid decision entry for {key!r}: expected status string or object")
+            if st not in {"accept", "reject", "undecided"}:
+                raise ValueError(f"invalid decision status {st!r} for {key!r} (expected accept|reject|undecided)")
+            status_map[key] = st
+            if note:
+                notes_map[key] = note
+            if opt:
+                option_map[key] = opt
+        raw_fc = data.get("_fact_clarifications")
+        if isinstance(raw_fc, list):
+            for item in raw_fc:
+                if isinstance(item, dict) and str(item.get("topic", "")).strip() and str(item.get("note", "")).strip():
+                    fact_clarifications.append({"topic": str(item["topic"]).strip(), "note": str(item["note"]).strip()})
+        ns = str(data.get("_next_step", "")).strip().lower()
+        if ns in {"prototype", "report_only"}:
+            next_step_mode = ns
+        if not status_map:
+            raise ValueError("JSON decisions file contains zero finding decisions")
+        return {
+            "status_map": status_map,
+            "notes_map": notes_map,
+            "option_map": option_map,
+            "fact_clarifications": fact_clarifications,
+            "next_step_mode": next_step_mode,
+        }
+
+    line_re = re.compile(
+        r"^\s*-\s*\[(ACCEPT|REJECT|UNDECIDED)(?::([^\]]+))?\]\s+(?:\*\*([^*]+)\*\*|([A-Za-z0-9_-]+))(?:\s*\([^)]*\))?:\s*(.+?)\s*$",
+        re.IGNORECASE,
+    )
+    bracket_bullet_re = re.compile(r"^\s*-\s*\[([^\]]+)\]")
+    fact_bullet_re = re.compile(r"^\s*-\s*\*\*([^*]+)\*\*:\s*(.+?)\s*$")
+    section = ""
+    for lineno, line in enumerate(text.splitlines(), 1):
+        hdr = re.match(r"^\s*##\s+(.+?)\s*$", line)
+        if hdr:
+            h_text = hdr.group(1).strip().lower()
+            if "数据口径" in h_text or "data source" in h_text or "contradiction" in h_text:
+                section = "facts"
+            elif "下一步" in h_text or "next step" in h_text:
+                section = "next"
+            else:
+                section = "other"
+            continue
+
+        bm = bracket_bullet_re.match(line)
+        if bm:
+            btag = bm.group(1).strip().upper()
+            if btag == "PROTOTYPE":
+                next_step_mode = "prototype"
+                continue
+            if btag == "REPORT_ONLY":
+                next_step_mode = "report_only"
+                continue
+            m = line_re.match(line)
+            if not m:
+                raise ValueError(f"malformed decision line {lineno}: {line.strip()!r}")
+            st = m.group(1).lower()
+            opt = (m.group(2) or "").strip()
+            fid = (m.group(3) or m.group(4) or "").strip()
+            rest = m.group(5).strip()
+            if opt and not OPTION_ID_RE.match(opt):
+                raise ValueError(f"invalid option id {opt!r} on line {lineno}")
+            status_map[fid] = st
+            if opt:
+                option_map[fid] = opt
+            known_title = ""
+            if findings_by_id and fid in findings_by_id:
+                known_title = str(findings_by_id[fid].get("title", ""))
+            note = extract_note_from_rest(rest, known_title, bool(opt))
+            if note:
+                notes_map[fid] = note
+            continue
+
+        if section == "facts":
+            fm = fact_bullet_re.match(line)
+            if fm:
+                fact_clarifications.append({"topic": fm.group(1).strip(), "note": fm.group(2).strip()})
+
+    if not status_map:
+        raise ValueError("decisions file contains zero valid finding decisions")
+
+    return {
+        "status_map": status_map,
+        "notes_map": notes_map,
+        "option_map": option_map,
+        "fact_clarifications": fact_clarifications,
+        "next_step_mode": next_step_mode,
+    }
+
+
+def parse_id_list(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    return [tok.strip() for tok in re.split(r"[,\s]+", raw.strip()) if tok.strip()]
+
+
+def parse_id_with_optional_option(raw: str | None) -> tuple[list[str], dict[str, str]]:
+    ids: list[str] = []
+    opts: dict[str, str] = {}
+    for tok in parse_id_list(raw):
+        if ":" in tok:
+            fid, opt = tok.split(":", 1)
+        elif "=" in tok:
+            fid, opt = tok.split("=", 1)
+        else:
+            fid, opt = tok, ""
+        fid = fid.strip()
+        opt = opt.strip()
+        if fid:
+            ids.append(fid)
+            if opt:
+                opts[fid] = opt
+    return ids, opts
+
+
+def resolve_fork_option(f: dict, chosen_opt_id: str) -> tuple[dict | None, str | None]:
+    opts = f.get("decision_options") or []
+    for o in opts:
+        if isinstance(o, dict) and str(o.get("id", "")).strip().upper() == chosen_opt_id.upper():
+            return o, None
+    valid_ids = [str(o.get("id", "")).strip() for o in opts if isinstance(o, dict)]
+    return None, f"unknown option {chosen_opt_id!r} for finding {f.get('id')} (valid options: {valid_ids or 'none'})"
+
+
+def cmd_prototype_brief(args: argparse.Namespace) -> int:
+    run_dir = Path(args.dir).resolve()
+    state = load_json(run_dir / "state.json")
+    val_path = run_dir / "audit" / "findings_validated.json"
+    if not val_path.exists():
+        return fail("findings have not been validated yet; run check-findings and build-report first.")
+    validated = load_json(val_path)
+
+    findings = [normalize_finding_for_decision(f, state["lang"]) for f in validated.get("findings", [])]
+    findings.sort(
+        key=lambda f: (
+            1 if f.get("unvalidated") else 0,
+            SEVERITY_ORDER.get(str(f.get("severity", "low")).lower(), 9),
+            str(f.get("id", "")),
+        )
+    )
+    findings_by_id = {str(f.get("id", "")).strip(): f for f in findings}
+    known_ids = set(findings_by_id.keys())
+
+    accept_ids, accept_opts = parse_id_with_optional_option(args.accept)
+    include_unval_ids = parse_id_list(getattr(args, "include_unvalidated", None))
+    cli_opt_ids, cli_opts = parse_id_with_optional_option(getattr(args, "option", None))
+    if any(fid not in cli_opts for fid in cli_opt_ids):
+        return fail("--option entries must use FINDING_ID:OPT format (e.g. F01:B)")
+    reject_ids = parse_id_list(args.reject)
+
+    overlap = sorted((set(accept_ids) | set(include_unval_ids)) & set(reject_ids))
+    if overlap:
+        return fail(f"finding IDs cannot appear in both accept/include-unvalidated and --reject: {', '.join(overlap)}")
+    all_cli_ids = set(accept_ids) | set(include_unval_ids) | set(cli_opt_ids) | set(reject_ids)
+    unknown = sorted(all_cli_ids - known_ids)
+    if unknown:
+        return fail(f"unknown finding IDs not present in findings_validated.json: {', '.join(unknown)}")
+
+    status_map: dict[str, str] = {}
+    notes_map: dict[str, str] = {}
+    option_map: dict[str, str] = {}
+    fact_clarifications: list[dict[str, str]] = []
+    next_step_mode = ""
+    has_decisions_file = bool(args.decisions)
+    if args.decisions:
+        dec_path = Path(args.decisions).expanduser().resolve()
+        if not dec_path.exists():
+            return fail(f"decisions file not found: {dec_path}")
+        try:
+            parsed = parse_decisions_file(dec_path, findings_by_id=findings_by_id)
+        except Exception as exc:  # noqa: BLE001
+            return fail(f"failed to parse decisions file: {exc}")
+        status_map = dict(parsed["status_map"])  # type: ignore[arg-type]
+        notes_map = dict(parsed["notes_map"])  # type: ignore[arg-type]
+        option_map = dict(parsed["option_map"])  # type: ignore[arg-type]
+        fact_clarifications = list(parsed["fact_clarifications"])  # type: ignore[arg-type]
+        next_step_mode = str(parsed["next_step_mode"])
+        unknown_dec = sorted(set(status_map.keys()) - known_ids)
+        if unknown_dec:
+            return fail(f"decisions file references unknown finding IDs: {', '.join(unknown_dec)}")
+
+    if not has_decisions_file:
+        if accept_ids:
+            for f in findings:
+                fid = str(f["id"])
+                status_map[fid] = "accept" if fid in accept_ids else "undecided"
+        else:
+            for f in findings:
+                fid = str(f["id"])
+                status_map[fid] = "undecided" if f.get("unvalidated") else "accept"
+
+    for fid in accept_ids:
+        status_map[fid] = "accept"
+    for fid in include_unval_ids:
+        status_map[fid] = "accept"
+    for fid, opt in accept_opts.items():
+        option_map[fid] = opt
+    for fid, opt in cli_opts.items():
+        if status_map.get(fid) != "reject":
+            status_map[fid] = "accept"
+        option_map[fid] = opt
+    for fid in reject_ids:
+        status_map[fid] = "reject"
+
+    # Validate explicit option IDs and backfill recommended default option on accepted forks
+    defaulted_option_ids: set[str] = set()
+    for f in findings:
+        fid = str(f["id"])
+        if status_map.get(fid) != "accept":
+            continue
+        if fid in option_map:
+            if not f.get("decision_options"):
+                return fail(f"finding {fid} has no decision_options; cannot select option {option_map[fid]!r}")
+            resolved, err = resolve_fork_option(f, option_map[fid])
+            if err or resolved is None:
+                return fail(err or f"invalid option for {fid}")
+            option_map[fid] = str(resolved["id"])
+        elif f.get("is_fork") and f.get("decision_options"):
+            opts = f["decision_options"]
+            rec = next((o for o in opts if isinstance(o, dict) and o.get("recommended")), opts[0])
+            option_map[fid] = str(rec["id"])
+            defaulted_option_ids.add(fid)
+
+    accepted: list[dict] = []
+    rejected: list[dict] = []
+    undecided: list[dict] = []
+    for f in findings:
+        fid = str(f["id"])
+        st = status_map.get(fid, "undecided")
+        if st == "accept":
+            accepted.append(f)
+        elif st == "reject":
+            rejected.append(f)
+        else:
+            undecided.append(f)
+
+    explicitly_confirmed_ids: set[str] = set(accept_ids) | set(cli_opt_ids)
+    if has_decisions_file:
+        explicitly_confirmed_ids.update(fid for fid, st in status_map.items() if st == "accept")
+    unconfirmed_hide_fork_ids = [
+        str(f["id"])
+        for f in accepted
+        if f.get("action_type") == "hide_advanced" and str(f["id"]) not in explicitly_confirmed_ids
+    ]
+
+    report_only = next_step_mode == "report_only"
+    zh = state.get("lang") == "zh"
+    labels = ACTION_LABELS["zh" if zh else "en"]
+    proto_target = run_dir / "prototype.html"
+    preview_target = run_dir / "prototype-preview.png"
+
+    lines: list[str] = []
+    lines.append(
+        f"# {state['title']} — {'交互原型改版任务书' if zh else 'Interactive Redesign Prototype Brief'}"
+    )
+    lines.append("")
+    lines.append(
+        "- **" + ("产物路径（严禁改动被测仓库源码）" if zh else "Output path (never edit target repo source code)") + f"**: `{proto_target}`"
+    )
+    lines.append(
+        "- **" + ("视觉自检截图" if zh else "Visual self-check screenshot") + f"**: `{preview_target}` (`1440x900`)"
+    )
+    lines.append(
+        "- **" + ("走查报告链接" if zh else "Walkthrough report link") + "**: `./report.html`"
+    )
+    lines.append(
+        "- **"
+        + ("拍板汇总" if zh else "Decision summary")
+        + f"**: {'采纳' if zh else 'accepted'} `{len(accepted)}` · {'不做' if zh else 'rejected'} `{len(rejected)}` · {'未决/跳过' if zh else 'undecided'} `{len(undecided)}`"
+    )
+    if report_only:
+        lines.append(
+            "- **"
+            + ("下一步模式" if zh else "Next-step mode")
+            + "**: **`[REPORT_ONLY]` "
+            + (
+                "用户在拍板清单中取消了「出交互原型」——请勿自动生成 `prototype.html`，仅将本清单作为定稿拍板记录**"
+                if zh
+                else "Owner unchecked prototype generation (`[REPORT_ONLY]`) — do NOT generate `prototype.html` unless explicitly re-approved**"
+            )
+        )
+    if unconfirmed_hide_fork_ids:
+        fork_str = ", ".join(f"`{fid}`" for fid in unconfirmed_hide_fork_ids)
+        if zh:
+            lines.append(
+                f"- **未显式拍板的收纳/拆页分叉项**: {fork_str}（含 `[频率假设]`；若该项试图把原页面同屏并置的多条流程拆成独立 Tab，禁止单方面阉割统一观看能力——应优先按主业务实体重定主键并排聚合，或在原型顶栏提供一键视图切换供用户对比）"
+            )
+        else:
+            lines.append(
+                f"- **Unconfirmed hide/tab-split forks**: {fork_str} (`[Frequency Hypothesis]` items included by default without per-item sign-off; if any splits co-displayed flows into separate tabs, do NOT unilaterally break unified comparison—re-key onto the primary entity or include a live A/B layout switcher in the Prototype Preview Bar)"
+            )
+    lines.append("")
+
+    lines.append(f"## 1. {'必须落实的采纳项' if zh else 'Accepted Findings to Implement'}")
+    lines.append("")
+    if not accepted:
+        lines.append("_无采纳项，请先向用户确认要落实的建议。_" if zh else "_No accepted findings yet; confirm with the user before building._")
+        lines.append("")
+    else:
+        for f in accepted:
+            fid = str(f["id"])
+            act_label = labels.get(f.get("action_type", ""), f.get("action_type", ""))
+            lines.append(f"### {fid} [{str(f.get('severity', 'low')).upper()}] {f.get('title', '')}")
+            lines.append(f"- **{'减法阶梯' if zh else 'Subtraction step'}**: {act_label}")
+            chosen_opt_id = option_map.get(fid, "")
+            chosen_opt_obj: dict | None = None
+            if chosen_opt_id:
+                chosen_opt_obj, _ = resolve_fork_option(f, chosen_opt_id)
+                chosen_label = str((chosen_opt_obj or {}).get("label", "")).strip()
+                default_suffix = (
+                    (" *(默认推荐项)*" if zh else " *(Recommended default)*")
+                    if fid in defaulted_option_ids
+                    else ""
+                )
+                opt_desc = f"Option {chosen_opt_id}" + (f" ({chosen_label})" if chosen_label else "")
+                lines.append(
+                    f"- **{'拍板选项（最高优先级执行口径）' if zh else 'Selected option (authoritative directive)'}**: **{opt_desc}**{default_suffix}"
+                )
+            if chosen_opt_obj and chosen_opt_obj.get("keep_current"):
+                lines.append(
+                    f"- **{'落地方案' if zh else 'Proposed fix'}**: "
+                    + (
+                        f"按所选 Option {chosen_opt_id} 保留当前同屏呈现方式，不执行原收纳/拆分提议（原提议留档：{f.get('fix_proposal', '')}）"
+                        if zh
+                        else f"Honor Option {chosen_opt_id} by keeping the current on-screen layout unchanged; do NOT apply the original hiding/splitting proposal ({f.get('fix_proposal', '')})"
+                    )
+                )
+            elif chosen_opt_id:
+                lines.append(
+                    f"- **{'落地方案（以所选选项为准）' if zh else 'Proposed fix (governed by selected option)'}**: {f.get('fix_proposal', '')}"
+                )
+            else:
+                lines.append(f"- **{'落地方案' if zh else 'Proposed fix'}**: {f.get('fix_proposal', '')}")
+            if f.get("replaces_or_demotes") and not (chosen_opt_obj and chosen_opt_obj.get("keep_current")):
+                lines.append(f"- **{'首屏挤掉 / 降权项' if zh else 'Replaces / demotes'}**: {f['replaces_or_demotes']}")
+            if f.get("honesty_tag"):
+                lines.append(f"- **{'黑盒诚实标注' if zh else 'Honesty tag'}**: {f['honesty_tag']}")
+            if notes_map.get(fid):
+                lines.append(f"- **{'用户批注' if zh else 'User note'}**: {notes_map[fid]}")
+            shot = f.get("_resolved_screenshot", "")
+            if shot:
+                lines.append(f"- **{'参考改前截图' if zh else 'Before screenshot'}**: `{shot}`")
+            lines.append("")
+
+    if rejected or undecided:
+        lines.append(f"## 2. {'明确不做 / 暂不改动项（保持原状）' if zh else 'Rejected or Skipped Findings (Do Not Change)'}")
+        lines.append("")
+        for f in rejected:
+            fid = str(f["id"])
+            note = f" — {notes_map[fid]}" if notes_map.get(fid) else ""
+            lines.append(f"- **[REJECT] {fid}**: {f.get('title', '')}{note}")
+        for f in undecided:
+            fid = str(f["id"])
+            tag = "UNVALIDATED/UNDECIDED" if f.get("unvalidated") else "UNDECIDED"
+            lines.append(f"- **[{tag}] {fid}**: {f.get('title', '')}")
+        lines.append("")
+
+    raw_contradictions = [c for c in validated.get("fact_contradictions", []) if isinstance(c, dict)]
+    if raw_contradictions or fact_clarifications:
+        lines.append(
+            f"## {'数据口径与界面矛盾核对' if zh else 'Data Source Clarifications & Surface Fact Contradictions'}"
+        )
+        lines.append("")
+        clar_by_topic = {c["topic"]: c["note"] for c in fact_clarifications}
+        seen_topics: set[str] = set()
+        if raw_contradictions:
+            lines.append(
+                "| 数据主题 | 界面矛盾事实 | 用户确认口径 |"
+                if zh
+                else "| Topic | Surface Conflict Observed | Owner Clarification |"
+            )
+            lines.append("|:---|:---|:---|")
+            for crow in raw_contradictions:
+                t = str(crow.get("topic", "")).strip()
+                seen_topics.add(t)
+                owner_note = clar_by_topic.get(
+                    t,
+                    f"待确认（{crow.get('question_for_owner', '')}）"
+                    if zh
+                    else f"Pending ({crow.get('question_for_owner', '')})",
+                )
+                lines.append(f"| {md_cell(t)} | {md_cell(crow.get('conflict', ''))} | {md_cell(owner_note)} |")
+            lines.append("")
+        extra_clars = [c for c in fact_clarifications if c["topic"] not in seen_topics]
+        for c in extra_clars:
+            lines.append(f"- **{c['topic']}**: {c['note']}")
+        if extra_clars:
+            lines.append("")
+
+    lines.append(f"## 3. {'必须保护的 0 摩擦好设计与核心能力（禁止误删）' if zh else 'Preserved Good Designs & Essential Capabilities (Must Keep)'}")
+    lines.append("")
+    preserved = validated.get("preserved_good_designs", [])
+    if not preserved:
+        lines.append("_未单独登记。_" if zh else "_None recorded._")
+    else:
+        for p in preserved:
+            lines.append(f"- **{p.get('area', '')}**: {p.get('why_keep', '')}")
+    lines.append("")
+
+    locked = state.get("locked_rules", [])
+    if locked:
+        lines.append(f"## 4. {'团队锁定业务规则（原型必须如实表达）' if zh else 'Team-Locked Business Rules (Must Honor)'}")
+        lines.append("")
+        for rule in locked:
+            lines.append(f"- {rule}")
+        lines.append("")
+
+    cards = validated.get("attention_cards", [])
+    if cards:
+        lines.append(f"## 5. {'改后注意力预算（首屏落点 <= 3）' if zh else 'Target Attention Budget (<= 3 Primary Focal Points)'}")
+        lines.append("")
+        for card in cards:
+            lines.append(f"### {card.get('page', 'Screen')}")
+            lines.append(f"- **{'唯一核心问题' if zh else 'Core question'}**: {card.get('core_question', '')}")
+            for idx, fp in enumerate(card.get("after_top_focal_points", []), 1):
+                lines.append(f"  {idx}. {fp}")
+            disps = card.get("dispositions", [])
+            if disps:
+                lines.append("")
+                lines.append("| 现有元素 | 去向动作 | 落点说明 |" if zh else "| Current element | Action | Destination |")
+                lines.append("|:---|:---|:---|")
+                for d in disps:
+                    lines.append(f"| {md_cell(d.get('element', ''))} | {md_cell(d.get('action', ''))} | {md_cell(d.get('destination', ''))} |")
+            lines.append("")
+
+    shots: list[str] = []
+    seen_shots: set[str] = set()
+    for rid in state["role_order"]:
+        sdir = role_dir(run_dir, rid) / "shots"
+        if sdir.exists():
+            for p in sorted(sdir.glob("*.png")):
+                sp = str(p.resolve())
+                if sp not in seen_shots:
+                    seen_shots.add(sp)
+                    shots.append(sp)
+    if shots:
+        lines.append(f"## 6. {'改前实机截图参考' if zh else 'Reference Before-Screenshots'}")
+        lines.append("")
+        for sp in shots:
+            lines.append(f"- `{sp}`")
+        lines.append("")
+
+    lines.append(f"## 7. {'原型交付约束' if zh else 'Prototype Build Constraints'}")
+    lines.append("")
+    if zh:
+        lines.extend(
+            [
+                f"- 写成单个零外部依赖、可直接 `file://` 打开的离线 HTML 文件：`{proto_target}`，绝不修改被测应用源码。",
+                "- 用走查截图中真实可见的业务术语与脱敏样例数据（禁止 lorem ipsum，禁止写入真实密钥或隐私数据）。",
+                "- 核心路径必须真可点：筛选/切换、低频配置折叠展开、抽屉/弹窗与安全默认值，且不把已审掉的说明文字墙或 tooltip 补丁重新塞回首屏。",
+                "- 顶部放一条可收起的极简原型预览栏：提供关键状态切换（如正常 / 异常 / 空态）、可展开的「本次改了什么（`F01`, `F02`...）」对照抽屉，以及返回 `./report.html` 的链接。",
+                f"- 写完后在 `1440x900` 视口下打开截 `{preview_target}` 并亲自看图检查，确认无溢出、无遮挡、首屏核心落点清晰后再交付用户。",
+            ]
+        )
+    else:
+        lines.extend(
+            [
+                f"- Write one self-contained, zero-dependency offline HTML file at `{proto_target}` (opens cleanly over `file://`; never edit target repository code).",
+                "- Use realistic sanitized domain terminology and representative data observed in the walkthrough screenshots (no lorem ipsum, no real secrets or PII).",
+                "- Make the core workflow genuinely clickable: tabs/filters, progressive-disclosure drawers/expanders for low-frequency controls, and safe defaults—without reintroducing patch paragraphs or tooltip walls.",
+                "- Add a slim, collapsible top Prototype Preview Bar with key state switches (e.g., Normal / Anomaly / Empty), a 'Changes Applied' drawer mapping each accepted finding ID (`F01`, `F02`, ...) to its UI change, and a link back to `./report.html`.",
+                f"- Open `file://{proto_target}` at `1440x900`, capture `{preview_target}`, and inspect the screenshot directly to fix any overflow, clipping, or focal-point clutter before presenting to the user.",
+            ]
+        )
+    lines.append("")
+
+    out_path = Path(args.out).expanduser().resolve() if args.out else (run_dir / "prototype_brief.md")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text("\n".join(lines), encoding="utf-8")
+
+    with state_lock(run_dir):
+        latest_state = load_json(run_dir / "state.json")
+        latest_state["prototype_brief"] = str(out_path)
+        save_json(run_dir / "state.json", latest_state)
+
+    print(
+        json.dumps(
+            {
+                "ok": True,
+                "prototype_brief": str(out_path),
+                "prototype_html_target": str(proto_target),
+                "report_only": report_only,
+                "build_prototype": not report_only,
+                "accepted_ids": [str(f["id"]) for f in accepted],
+                "rejected_ids": [str(f["id"]) for f in rejected],
+                "undecided_ids": [str(f["id"]) for f in undecided],
+                "selected_options": {str(f["id"]): option_map[str(f["id"])] for f in accepted if str(f["id"]) in option_map},
+                "fact_clarification_count": len(fact_clarifications),
+                "unconfirmed_hide_fork_ids": unconfirmed_hide_fork_ids,
+            },
+            ensure_ascii=False,
+        )
+    )
     return 0
 
 
@@ -1507,6 +2385,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_rep = sub.add_parser("build-report")
     p_rep.add_argument("--dir", required=True)
     p_rep.set_defaults(func=cmd_build_report)
+
+    p_pb = sub.add_parser("prototype-brief")
+    p_pb.add_argument("--dir", required=True)
+    p_pb.add_argument("--decisions", default=None)
+    p_pb.add_argument("--accept", default=None)
+    p_pb.add_argument("--option", default=None)
+    p_pb.add_argument("--include-unvalidated", default=None)
+    p_pb.add_argument("--reject", default=None)
+    p_pb.add_argument("--out", default=None)
+    p_pb.set_defaults(func=cmd_prototype_brief)
 
     p_st = sub.add_parser("status")
     p_st.add_argument("--dir", required=True)

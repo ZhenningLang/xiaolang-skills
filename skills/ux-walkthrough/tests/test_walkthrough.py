@@ -540,7 +540,876 @@ class WalkthroughTest(unittest.TestCase):
         ap_text = Path(json.loads(ap.stdout)["audit_prompt"]).read_text(encoding="utf-8")
         self.assertIn("attention_cards", ap_text)
         self.assertIn("preserved_good_designs", ap_text)
+        self.assertIn("Anti-lazy-tab-split rule", ap_text)
         self.assertIn("check-findings", ap_text)
+
+    def test_v12_prototype_brief_and_report_copy_controls(self) -> None:
+        cfg = self.base_init_cfg(lang="zh", locked_rules=["默认仅展示只读状态"])
+        self.assertEqual(self.run_cli("init", "--dir", str(self.run_dir), "--json", "-", stdin_data=cfg).returncode, 0)
+        self.assertEqual(self.run_cli("confirm-setup", "--dir", str(self.run_dir), "--json", "-", stdin_data={}).returncode, 0)
+        self.assertEqual(self.run_cli("blind-prompt", "--dir", str(self.run_dir), "--role", "eng").returncode, 0)
+        self.assertEqual(
+            self.run_cli(
+                "lock-script", "--dir", str(self.run_dir), "--role", "eng", "--json", "-",
+                stdin_data={
+                    "prior_familiar_tools": ["Grafana"],
+                    "expected_first_move": "先看主面板异常卡片",
+                    "expected_steps": [{"step": 1, "action": "定位异常表", "expect_next_at": "列表顶部"}],
+                    "self_rescue_habit": "看顶部筛选栏",
+                },
+            ).returncode,
+            0,
+        )
+        tok = json.loads(
+            self.run_cli(
+                "intent", "--dir", str(self.run_dir), "--role", "eng", "--json", "-",
+                stdin_data={"will_do": "扫描首屏并点击异常表", "expect_see": "异常原因和同步延迟", "expect_next_at": "右侧抽屉"},
+            ).stdout
+        )["token"]
+        self.assertEqual(
+            self.run_cli(
+                "observe", "--dir", str(self.run_dir), "--role", "eng", "--json", "-",
+                stdin_data={
+                    "token": tok,
+                    "screenshot": str(self.png1),
+                    "url": "https://example.test/estimator",
+                    "main_body_linked": "no",
+                    "outcome_matched": "no",
+                    "next_at_hand": "no",
+                    "needed_crutch": "yes",
+                    "self_rescue": "rescued",
+                    "actual_summary": "首屏全是重复绿标，找不到异常入口",
+                },
+            ).returncode,
+            0,
+        )
+        self.assertEqual(
+            self.run_cli(
+                "register-screen", "--dir", str(self.run_dir), "--role", "eng", "--json", "-",
+                stdin_data={
+                    "screen_id": "SCR01",
+                    "screenshot": str(self.png2),
+                    "url": "https://example.test/estimator",
+                    "verbatim_quote": "Healthy Healthy Healthy",
+                },
+            ).returncode,
+            0,
+        )
+
+        findings_path = self.run_dir / "audit" / "findings.json"
+        findings_path.parent.mkdir(parents=True, exist_ok=True)
+        findings_path.write_text(
+            json.dumps(
+                {
+                    "audit_overrides": [],
+                    "preserved_good_designs": [{"area": "右侧抽屉时间线", "why_keep": "0 摩擦直观展示最近 5 次任务"}],
+                    "findings": [
+                        {
+                            "id": "F01",
+                            "title": "删除满屏重复绿色 Healthy 徽章",
+                            "severity": "high",
+                            "evidence_type": "screen",
+                            "evidence_id": "SCR01",
+                            "verbatim_quote": "Healthy Healthy Healthy",
+                            "cognitive_mechanism": "前注意通道过载",
+                            "what_user_experienced": "20 行绿标淹没 1 行异常",
+                            "action_type": "delete_noise",
+                            "fix_proposal": "移除正常行的绿色底噪徽章，仅高亮异常状态",
+                            "promotes_to_primary_viewport": False,
+                            "fills_missing_state": False,
+                        },
+                        {
+                            "id": "F02",
+                            "title": "把低频高级参数收进折叠区",
+                            "severity": "medium",
+                            "evidence_type": "step",
+                            "evidence_id": "S01",
+                            "cognitive_mechanism": "信息密度过高",
+                            "what_user_experienced": "首屏被 8 个低频开关占满",
+                            "action_type": "hide_advanced",
+                            "fix_proposal": "把 8 个低频开关折叠进“高级参数”面板",
+                            "honesty_tag": "[频率假设：待结合真实频次确认]",
+                            "promotes_to_primary_viewport": False,
+                            "fills_missing_state": False,
+                        },
+                        {
+                            "id": "F03",
+                            "title": "违规补丁项（测试 unvalidated 默认不入原型）",
+                            "severity": "low",
+                            "evidence_type": "step",
+                            "evidence_id": "S01",
+                            "what_user_experienced": "看不懂字段",
+                            "action_type": "rename_or_constrain",
+                            "fix_proposal": "加个 tooltip 解释这个字段",
+                            "promotes_to_primary_viewport": False,
+                            "fills_missing_state": False,
+                        },
+                    ],
+                    "attention_cards": [
+                        {
+                            "page": "主控制台",
+                            "core_question": "现在同步是否健康、哪张表卡住了？",
+                            "after_top_focal_points": ["全局异常摘要条", "异常表置顶列表", "一键下钻详情抽屉"],
+                            "dispositions": [{"element": "重复绿标", "action": "Delete", "destination": "正常行纯文本"}],
+                        }
+                    ],
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        # First check fails due to F03 tooltip patch; second check accepts unvalidated reserve
+        self.assertNotEqual(
+            self.run_cli("check-findings", "--dir", str(self.run_dir), "--findings", str(findings_path)).returncode, 0
+        )
+        chk = self.run_cli(
+            "check-findings", "--dir", str(self.run_dir), "--findings", str(findings_path), "--accept-unvalidated"
+        )
+        self.assertEqual(chk.returncode, 0, chk.stderr)
+
+        rep = self.run_cli("build-report", "--dir", str(self.run_dir))
+        self.assertEqual(rep.returncode, 0, rep.stderr)
+        report_html = (self.run_dir / "report.html").read_text(encoding="utf-8")
+        self.assertIn("copy-btn", report_html)
+        self.assertIn("proto-check", report_html)
+        self.assertIn("buildDecisionsMarkdown", report_html)
+
+        # Default prototype-brief accepts validated (F01, F02), flags F02 as unconfirmed hide fork, and keeps unvalidated (F03) undecided
+        pb_default = self.run_cli("prototype-brief", "--dir", str(self.run_dir))
+        self.assertEqual(pb_default.returncode, 0, pb_default.stderr)
+        pb_meta = json.loads(pb_default.stdout)
+        self.assertEqual(pb_meta["accepted_ids"], ["F01", "F02"])
+        self.assertEqual(pb_meta["undecided_ids"], ["F03"])
+        self.assertEqual(pb_meta["unconfirmed_hide_fork_ids"], ["F02"])
+        default_brief_text = Path(pb_meta["prototype_brief"]).read_text(encoding="utf-8")
+        self.assertIn("未显式拍板的收纳/拆页分叉项", default_brief_text)
+
+        # Decisions markdown file respected (including user note and explicit REJECT -> clears unconfirmed fork)
+        dec_md = self.run_dir / "decisions.md"
+        dec_md.write_text(
+            "# Demo — 拍板清单\n\n"
+            "- [ACCEPT] **F01** (delete_noise): 删除满屏重复绿色 Healthy 徽章 — 异常行用红色左边框\n"
+            "- [REJECT] **F02** (hide_advanced): 把低频高级参数收进折叠区 — 运营天天要看\n"
+            "- [UNDECIDED] **F03** (rename_or_constrain): 违规补丁项\n",
+            encoding="utf-8",
+        )
+        pb_dec = self.run_cli("prototype-brief", "--dir", str(self.run_dir), "--decisions", str(dec_md))
+        self.assertEqual(pb_dec.returncode, 0, pb_dec.stderr)
+        dec_meta = json.loads(pb_dec.stdout)
+        self.assertEqual(dec_meta["accepted_ids"], ["F01"])
+        self.assertEqual(dec_meta["rejected_ids"], ["F02"])
+        self.assertEqual(dec_meta["undecided_ids"], ["F03"])
+        self.assertEqual(dec_meta["unconfirmed_hide_fork_ids"], [])
+
+        brief_text = Path(dec_meta["prototype_brief"]).read_text(encoding="utf-8")
+        self.assertIn("异常行用红色左边框", brief_text)
+        self.assertIn("[REJECT] F02", brief_text)
+        self.assertIn("右侧抽屉时间线", brief_text)
+        self.assertIn("默认仅展示只读状态", brief_text)
+        self.assertIn("全局异常摘要条", brief_text)
+
+        # Guardrails: unknown ID or overlapping accept/reject rejected
+        self.assertNotEqual(
+            self.run_cli("prototype-brief", "--dir", str(self.run_dir), "--accept", "F99").returncode, 0
+        )
+        self.assertNotEqual(
+            self.run_cli("prototype-brief", "--dir", str(self.run_dir), "--accept", "F01", "--reject", "F01").returncode,
+            0,
+        )
+
+    def test_v13_progressive_decision_report_and_parallel_readonly(self) -> None:
+        two_roles = [
+            {"id": "consumer", "name": "业务接入研发", "background": "熟悉 REST API", "goal": "找到服务接口文档与令牌"},
+            {"id": "ops", "name": "值班运维", "background": "熟悉监控大盘", "goal": "巡检服务健康与异常告警"},
+        ]
+        cfg = self.base_init_cfg(
+            lang="zh",
+            roles=two_roles,
+            shared_account=True,
+            mutable_backend=False,
+            execution_mode="parallel",
+            isolation_level="tier3_host_browser",
+        )
+        init_res = self.run_cli("init", "--dir", str(self.run_dir), "--json", "-", stdin_data=cfg)
+        self.assertEqual(init_res.returncode, 0, init_res.stderr)
+        self.assertEqual(json.loads(init_res.stdout)["execution_mode"], "parallel")
+        self.assertEqual(self.run_cli("confirm-setup", "--dir", str(self.run_dir), "--json", "-", stdin_data={}).returncode, 0)
+
+        for rid in ("consumer", "ops"):
+            self.assertEqual(self.run_cli("blind-prompt", "--dir", str(self.run_dir), "--role", rid).returncode, 0)
+            lk = self.run_cli(
+                "lock-script", "--dir", str(self.run_dir), "--role", rid, "--json", "-",
+                stdin_data={
+                    "prior_familiar_tools": ["Grafana"],
+                    "expected_first_move": "先看主目录",
+                    "expected_steps": [{"step": 1, "action": "查看服务状态", "expect_next_at": "列表主体"}],
+                    "self_rescue_habit": "看左侧导航",
+                },
+            )
+            self.assertEqual(lk.returncode, 0, lk.stderr)
+            wt_prompt = Path(json.loads(lk.stdout)["walkthrough_prompt"]).read_text(encoding="utf-8")
+            self.assertIn("'na' is FORBIDDEN on S01", wt_prompt)
+            self.assertIn("NEVER escape '$' as '\\$'", wt_prompt)
+            self.assertIn("tier3_host_browser", wt_prompt)
+
+        tok = json.loads(
+            self.run_cli(
+                "intent", "--dir", str(self.run_dir), "--role", "consumer", "--json", "-",
+                stdin_data={"will_do": "打开服务列表", "expect_see": "统一服务目录与健康状态", "expect_next_at": "主列表服务行右侧操作区"},
+            ).stdout
+        )["token"]
+        self.assertEqual(
+            self.run_cli(
+                "observe", "--dir", str(self.run_dir), "--role", "consumer", "--json", "-",
+                stdin_data={
+                    "token": tok,
+                    "screenshot": str(self.png1),
+                    "url": "https://example.test/estimator",
+                    "main_body_linked": "no",
+                    "outcome_matched": "no",
+                    "next_at_hand": "no",
+                    "needed_crutch": "yes",
+                    "self_rescue": "rescued",
+                    "actual_summary": "7 个页签割裂且今日开销 $42.65 与 $3.75 冲突",
+                },
+            ).returncode,
+            0,
+        )
+
+        # Gate 5 rejects needs_owner_decision=true when decision_options are missing
+        bad_fork = {
+            "audit_overrides": [],
+            "preserved_good_designs": [],
+            "findings": [
+                {
+                    "id": "F01",
+                    "title": "空壳页处置",
+                    "severity": "high",
+                    "needs_owner_decision": True,
+                    "role": "consumer",
+                    "evidence_type": "step",
+                    "evidence_id": "S01",
+                    "what_user_experienced": "点进去是静态空页",
+                    "action_type": "delete_noise",
+                    "fix_proposal": "移除静态空页",
+                }
+            ],
+        }
+        fpath = self.run_dir / "audit" / "findings.json"
+        fpath.write_text(json.dumps(bad_fork, ensure_ascii=False), encoding="utf-8")
+        self.assertNotEqual(self.run_cli("check-findings", "--dir", str(self.run_dir), "--findings", str(fpath)).returncode, 0)
+
+        # Reset attempts or test clean run in fresh findings payload on fresh check
+        good_payload = {
+            "redesign_blueprint": {
+                "headline": "把 7 个割裂二级页重组成「服务目录 / 调用凭证 / 算力调度」3 个核心页。",
+                "before_after": [
+                    {"before": "7 个分散二级页签", "after": "3 个按服务主键对齐的任务页", "core_job": "3 秒看清有哪些服务、健康度与接入方式"}
+                ],
+            },
+            "fact_contradictions": [
+                {"topic": "今日算力开销", "conflict": "A 页显示 $42.65 vs B 页显示 $3.75", "question_for_owner": "以哪个计费源为准？"}
+            ],
+            "audit_overrides": [],
+            "preserved_good_designs": [{"area": "文档跳令牌带参预选", "why_keep": "零记忆负担直达"}],
+            "findings": [
+                {
+                    "id": "F01",
+                    "title": "空壳页签从生产主导航剥离",
+                    "one_line_summary": "移出不连生产机的静态演示页签，避免误导巡检",
+                    "severity": "high",
+                    "needs_owner_decision": True,
+                    "decision_question": "这个不连生产机的静态空页该如何处置？",
+                    "decision_options": [
+                        {"id": "A", "label": "从生产主导航彻底下线", "recommended": True},
+                        {"id": "B", "label": "移入开发者本地测试入口", "recommended": False},
+                    ],
+                    "role": "consumer",
+                    "evidence_type": "step",
+                    "evidence_id": "S01",
+                    "what_user_experienced": "点进第 2 个页签发现是空态静态夹具",
+                    "action_type": "delete_noise",
+                    "fix_proposal": "从主二级导航移除空壳页签",
+                },
+                {
+                    "id": "F02",
+                    "title": "切版本弹窗默认改为安全演练模式",
+                    "one_line_summary": "把执行模式移到顶部并默认选中 dry-run，防误改生产",
+                    "severity": "high",
+                    "needs_owner_decision": False,
+                    "role": "consumer",
+                    "evidence_type": "step",
+                    "evidence_id": "S01",
+                    "what_user_experienced": "默认勾选远端真实执行",
+                    "action_type": "displace_to_system",
+                    "fix_proposal": "前置执行模式并默认落至 dry-run 演练",
+                },
+            ],
+            "attention_cards": [
+                {
+                    "page": "服务目录",
+                    "core_question": "有哪些可用服务、当前是否健康？",
+                    "after_top_focal_points": ["全局异常摘要", "1 行 1 服务主表", "文档与令牌直达"],
+                    "dispositions": [{"element": "空壳页签", "action": "Delete", "destination": "移出主导航"}],
+                }
+            ],
+        }
+        fpath.write_text(json.dumps(good_payload, ensure_ascii=False), encoding="utf-8")
+        self.assertEqual(self.run_cli("check-findings", "--dir", str(self.run_dir), "--findings", str(fpath)).returncode, 0)
+
+        rep = self.run_cli("build-report", "--dir", str(self.run_dir))
+        self.assertEqual(rep.returncode, 0, rep.stderr)
+        rep_meta = json.loads(rep.stdout)
+        self.assertEqual(rep_meta["fork_findings"], 1)
+        self.assertEqual(rep_meta["bundled_findings"], 1)
+
+        md_text = (self.run_dir / "report.md").read_text(encoding="utf-8")
+        self.assertIn("1. 新方案全景蓝图", md_text)
+        self.assertIn("2. 需你拍板的关键分叉 (1)", md_text)
+        self.assertIn("界面数据打架待核实清单", md_text)
+        self.assertIn("3. 默认一并落实的无争议修复包 (1)", md_text)
+
+        html_text = (self.run_dir / "report.html").read_text(encoding="utf-8")
+        self.assertIn("sec-blueprint", html_text)
+        self.assertIn("sec-forks", html_text)
+        self.assertIn("sec-bundle", html_text)
+
+        dec_md = self.run_dir / "decisions.md"
+        dec_md.write_text(
+            "# Demo — 拍板清单\n\n"
+            "- [ACCEPT:B] **F01** (delete_noise): 空壳页签从生产主导航剥离 — 选 B: 移入开发者本地测试入口\n"
+            "- [ACCEPT] **F02** (displace_to_system): 切版本弹窗默认改为安全演练模式\n",
+            encoding="utf-8",
+        )
+        pb = self.run_cli("prototype-brief", "--dir", str(self.run_dir), "--decisions", str(dec_md))
+        self.assertEqual(pb.returncode, 0, pb.stderr)
+        brief_text = Path(json.loads(pb.stdout)["prototype_brief"]).read_text(encoding="utf-8")
+        self.assertIn("Option B (移入开发者本地测试入口)", brief_text)
+
+    def test_v14_forbids_silent_hide_advanced_and_checks_anti_regression_prompts(self) -> None:
+        cfg = self.base_init_cfg(lang="zh", locked_rules=["两套令牌独立管理"])
+        self.assertEqual(self.run_cli("init", "--dir", str(self.run_dir), "--json", "-", stdin_data=cfg).returncode, 0)
+        self.assertEqual(self.run_cli("confirm-setup", "--dir", str(self.run_dir), "--json", "-", stdin_data={}).returncode, 0)
+        self.assertEqual(self.run_cli("blind-prompt", "--dir", str(self.run_dir), "--role", "eng").returncode, 0)
+        lk = self.run_cli(
+            "lock-script", "--dir", str(self.run_dir), "--role", "eng", "--json", "-",
+            stdin_data={
+                "prior_familiar_tools": ["Grafana"],
+                "expected_first_move": "先看主拓扑",
+                "expected_steps": [{"step": 1, "action": "查看拓扑水位", "expect_next_at": "拓扑下方列表"}],
+                "self_rescue_habit": "看顶栏切换",
+            },
+        )
+        self.assertEqual(lk.returncode, 0, lk.stderr)
+        wt_text = Path(json.loads(lk.stdout)["walkthrough_prompt"]).read_text(encoding="utf-8")
+        self.assertIn("never demand top banners announcing two unrelated subsystems are separate", wt_text)
+
+        tok = json.loads(
+            self.run_cli(
+                "intent", "--dir", str(self.run_dir), "--role", "eng", "--json", "-",
+                stdin_data={"will_do": "查看算力调度页首屏", "expect_see": "实时调度拓扑与卡列表", "expect_next_at": "拓扑下方显卡表"},
+            ).stdout
+        )["token"]
+        self.assertEqual(
+            self.run_cli(
+                "observe", "--dir", str(self.run_dir), "--role", "eng", "--json", "-",
+                stdin_data={
+                    "token": tok,
+                    "screenshot": str(self.png1),
+                    "url": "https://example.test/estimator",
+                    "main_body_linked": "yes",
+                    "outcome_matched": "yes",
+                    "next_at_hand": "no",
+                    "needed_crutch": "no",
+                    "self_rescue": "na",
+                    "actual_summary": "拓扑图占首屏上半部分，下方表格需略微滚动",
+                },
+            ).returncode,
+            0,
+        )
+
+        ap = self.run_cli("audit-prompt", "--dir", str(self.run_dir))
+        self.assertEqual(ap.returncode, 0, ap.stderr)
+        ap_text = Path(json.loads(ap.stdout)["audit_prompt"]).read_text(encoding="utf-8")
+        self.assertIn("NEVER set `needs_owner_decision: false` on `hide_advanced`", ap_text)
+        self.assertIn("canonical peer pages instead of cloning duplicate sub-tabs", ap_text)
+
+        # Gate 5 must reject hide_advanced with needs_owner_decision=False (prevents silently folding hero diagrams)
+        fpath = self.run_dir / "audit" / "findings.json"
+        silent_hide = {
+            "audit_overrides": [],
+            "preserved_good_designs": [],
+            "findings": [
+                {
+                    "id": "F01",
+                    "title": "默认折叠首屏实时拓扑图",
+                    "severity": "medium",
+                    "needs_owner_decision": False,
+                    "evidence_type": "step",
+                    "evidence_id": "S01",
+                    "what_user_experienced": "拓扑占首屏高度",
+                    "action_type": "hide_advanced",
+                    "fix_proposal": "将首屏拓扑图默认折叠收起",
+                    "honesty_tag": "[频率假设：待结合真实频次确认]",
+                }
+            ],
+        }
+        fpath.write_text(json.dumps(silent_hide, ensure_ascii=False), encoding="utf-8")
+        bad_chk = self.run_cli("check-findings", "--dir", str(self.run_dir), "--findings", str(fpath))
+        self.assertNotEqual(bad_chk.returncode, 0)
+        self.assertIn("cannot set needs_owner_decision=false", bad_chk.stdout)
+
+        # Explicitly surfacing hide_advanced as an owner decision fork passes cleanly
+        explicit_fork = dict(silent_hide)
+        explicit_fork["findings"] = [
+            dict(
+                silent_hide["findings"][0],
+                needs_owner_decision=True,
+                decision_question="首屏实时拓扑图是否保持默认展开？",
+                decision_options=[
+                    {"id": "A", "label": "保持拓扑图默认展开，压缩下方卡片间距", "recommended": True},
+                    {"id": "B", "label": "默认收起拓扑图，优先露下方明细表", "recommended": False},
+                ],
+            )
+        ]
+        fpath.write_text(json.dumps(explicit_fork, ensure_ascii=False), encoding="utf-8")
+        ok_chk = self.run_cli("check-findings", "--dir", str(self.run_dir), "--findings", str(fpath))
+        self.assertEqual(ok_chk.returncode, 0, ok_chk.stdout + ok_chk.stderr)
+
+    def test_v14_en_roundtrip_html_script_safety_and_cli_decision_contracts(self) -> None:
+        import re as _re
+        import shutil as _shutil
+
+        two_roles = [
+            {"id": "eng", "name": "Service Developer", "background": "Uses REST APIs", "goal": "Inspect endpoints"},
+            {"id": "ops", "name": "On-Call SRE", "background": "Monitors dashboards", "goal": "Check live health"},
+        ]
+        # Start parallel (mutable_backend=False), then confirm-setup flips mutable_backend=True -> must force serial!
+        cfg = self.base_init_cfg(
+            lang="en",
+            roles=two_roles,
+            shared_account=True,
+            mutable_backend=False,
+            execution_mode="parallel",
+        )
+        init_res = self.run_cli("init", "--dir", str(self.run_dir), "--json", "-", stdin_data=cfg)
+        self.assertEqual(init_res.returncode, 0, init_res.stderr)
+        self.assertEqual(json.loads(init_res.stdout)["execution_mode"], "parallel")
+
+        conf_res = self.run_cli(
+            "confirm-setup", "--dir", str(self.run_dir), "--json", "-", stdin_data={"mutable_backend": True}
+        )
+        self.assertEqual(conf_res.returncode, 0, conf_res.stderr)
+        self.assertEqual(json.loads(conf_res.stdout)["execution_mode"], "serial")
+
+        for rid in ("eng", "ops"):
+            self.assertEqual(self.run_cli("blind-prompt", "--dir", str(self.run_dir), "--role", rid).returncode, 0)
+            self.assertEqual(
+                self.run_cli(
+                    "lock-script", "--dir", str(self.run_dir), "--role", rid, "--json", "-",
+                    stdin_data={
+                        "prior_familiar_tools": ["Grafana"],
+                        "expected_first_move": "Scan main table",
+                        "expected_steps": [{"step": 1, "action": "Check service row", "expect_next_at": "Row action column"}],
+                        "self_rescue_habit": "Check left nav",
+                    },
+                ).returncode,
+                0,
+            )
+
+        tok = json.loads(
+            self.run_cli(
+                "intent", "--dir", str(self.run_dir), "--role", "eng", "--json", "-",
+                stdin_data={"will_do": "Open service directory", "expect_see": "Unified service table", "expect_next_at": "Row right actions"},
+            ).stdout
+        )["token"]
+        self.assertEqual(
+            self.run_cli(
+                "observe", "--dir", str(self.run_dir), "--role", "eng", "--json", "-",
+                stdin_data={
+                    "token": tok,
+                    "screenshot": str(self.png1),
+                    "url": "https://example.test/estimator",
+                    "main_body_linked": "yes",
+                    "outcome_matched": "no",
+                    "next_at_hand": "no",
+                    "needed_crutch": "yes",
+                    "self_rescue": "rescued",
+                    "actual_summary": "Header comment <!-- debug --> and conflicting spend totals",
+                },
+            ).returncode,
+            0,
+        )
+
+        # English audit-prompt must preview English banned phrases and show decision_options: []
+        ap = self.run_cli("audit-prompt", "--dir", str(self.run_dir))
+        self.assertEqual(ap.returncode, 0, ap.stderr)
+        ap_text = Path(json.loads(ap.stdout)["audit_prompt"]).read_text(encoding="utf-8")
+        self.assertIn("'add a tooltip'", ap_text)
+        self.assertIn('"decision_options": []', ap_text)
+
+        # Gate 5 must also reject exception_inline_cue with needs_owner_decision=False and invalid option IDs
+        fpath = self.run_dir / "audit" / "findings.json"
+        bad_exc = {
+            "audit_overrides": [],
+            "preserved_good_designs": [],
+            "findings": [
+                {
+                    "id": "F01",
+                    "title": "Inline warning cue",
+                    "severity": "medium",
+                    "needs_owner_decision": False,
+                    "role": "eng",
+                    "evidence_type": "step",
+                    "evidence_id": "S01",
+                    "what_user_experienced": "Silent unit mismatch",
+                    "action_type": "exception_inline_cue",
+                    "exception_justification": "Irreversible billing unit ambiguity",
+                    "fix_proposal": "Add 6-word unit label beside field",
+                },
+                {
+                    "id": "F02",
+                    "title": "Bad option ID",
+                    "severity": "medium",
+                    "needs_owner_decision": True,
+                    "decision_question": "Which layout?",
+                    "decision_options": [
+                        {"id": "Option A", "label": "Keep", "recommended": True},
+                        {"id": "B", "label": "Fold", "recommended": False},
+                    ],
+                    "role": "eng",
+                    "evidence_type": "step",
+                    "evidence_id": "S01",
+                    "what_user_experienced": "Crowded header",
+                    "action_type": "combine",
+                    "fix_proposal": "Merge cards",
+                },
+            ],
+        }
+        fpath.write_text(json.dumps(bad_exc, ensure_ascii=False), encoding="utf-8")
+        chk1 = self.run_cli("check-findings", "--dir", str(self.run_dir), "--findings", str(fpath))
+        self.assertNotEqual(chk1.returncode, 0)
+        self.assertIn("exception_inline_cue cannot set needs_owner_decision=false", chk1.stdout)
+        self.assertIn("must match [A-Za-z0-9]", chk1.stdout)
+
+        # Second check with optional blueprint error + 1 unvalidated finding + HTML comment <!-- --> + decision_options: []
+        payload = {
+            "redesign_blueprint": {"headline": "", "before_after": []},
+            "fact_contradictions": [
+                {
+                    "topic": "Daily Spend | Quota",
+                    "conflict": "Tab A <!-- raw --> shows $42.65\nTab B </script> shows $3.75",
+                    "question_for_owner": "Which billing source is authoritative?",
+                }
+            ],
+            "audit_overrides": [],
+            "preserved_good_designs": [{"area": "Deep-linked token jump", "why_keep": "Zero friction"}],
+            "findings": [
+                {
+                    "id": "F01",
+                    "title": "Live topology — default visibility",
+                    "one_line_summary": "Keep live topology expanded above the GPU table",
+                    "severity": "high",
+                    "needs_owner_decision": True,
+                    "decision_question": "Should the live topology stay expanded by default?",
+                    "decision_options": [
+                        {"id": "A", "label": "Keep topology expanded — tighten card padding", "recommended": True},
+                        {"id": "B", "label": "Collapse topology behind a toggle", "recommended": False},
+                    ],
+                    "role": "eng",
+                    "evidence_type": "step",
+                    "evidence_id": "S01",
+                    "verbatim_quote": "<!-- gpu-node --> Healthy </script>",
+                    "what_user_experienced": "Topology occupies top half of viewport",
+                    "action_type": "hide_advanced",
+                    "fix_proposal": "Collapse topology behind a toggle by default",
+                    "honesty_tag": "[Frequency Hypothesis — confirm usage frequency with owner]",
+                },
+                {
+                    "id": "F02",
+                    "title": "Legacy hide fork without explicit options",
+                    "severity": "medium",
+                    "role": "eng",
+                    "evidence_type": "step",
+                    "evidence_id": "S01",
+                    "what_user_experienced": "Rare debug flags occupy top bar",
+                    "action_type": "hide_advanced",
+                    "fix_proposal": "Move rare debug flags into Advanced drawer",
+                    "honesty_tag": "[Frequency Hypothesis — confirm with owner]",
+                },
+                {
+                    "id": "F03",
+                    "title": "Default dry-run mode on switch modal",
+                    "severity": "high",
+                    "needs_owner_decision": False,
+                    "decision_options": [],
+                    "role": "eng",
+                    "evidence_type": "step",
+                    "evidence_id": "S01",
+                    "what_user_experienced": "Modal defaults to live production mutation",
+                    "action_type": "displace_to_system",
+                    "fix_proposal": "Default modal execution mode to dry-run",
+                },
+                {
+                    "id": "F04",
+                    "title": "Unvalidated reserve item",
+                    "severity": "low",
+                    "needs_owner_decision": False,
+                    "role": "eng",
+                    "evidence_type": "step",
+                    "evidence_id": "S01",
+                    "what_user_experienced": "Unclear unit",
+                    "action_type": "rename_or_constrain",
+                    "fix_proposal": "Please add a tooltip next to field",
+                },
+            ],
+            "attention_cards": [
+                {
+                    "page": "Scheduler | Main",
+                    "core_question": "Are GPUs healthy?",
+                    "after_top_focal_points": ["Live topology", "GPU table"],
+                    "dispositions": [{"element": "Debug flags | top", "action": "Hide", "destination": "Drawer"}],
+                }
+            ],
+        }
+        fpath.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        # Blueprint error must NOT block --accept-unvalidated fallback on attempt >= 2
+        chk2 = self.run_cli(
+            "check-findings", "--dir", str(self.run_dir), "--findings", str(fpath), "--accept-unvalidated"
+        )
+        self.assertEqual(chk2.returncode, 0, chk2.stdout + chk2.stderr)
+
+        rep = self.run_cli("build-report", "--dir", str(self.run_dir))
+        self.assertEqual(rep.returncode, 0, rep.stderr)
+        html_text = (self.run_dir / "report.html").read_text(encoding="utf-8")
+        md_text = (self.run_dir / "report.md").read_text(encoding="utf-8")
+        self.assertIn("1. Redesign Blueprint (Before → After)", md_text)
+        self.assertIn("Daily Spend \\| Quota", md_text)
+
+        # Embedded JSON inside <script id="report-data"> must be 100% RFC 8259 valid JSON and contain no raw <!-- or </script>
+        m_json = _re.search(r'<script id="report-data" type="application/json">(.*?)</script>', html_text, _re.S)
+        self.assertIsNotNone(m_json)
+        raw_embedded = m_json.group(1)  # type: ignore[union-attr]
+        self.assertNotIn("<!--", raw_embedded)
+        self.assertNotIn("</script>", raw_embedded.lower())
+        parsed_embedded = json.loads(raw_embedded)
+        self.assertIn("<!-- gpu-node -->", json.dumps(parsed_embedded))
+
+        # Default prototype-brief (no --decisions) must backfill recommended Option A on F01!
+        pb_def = self.run_cli("prototype-brief", "--dir", str(self.run_dir))
+        self.assertEqual(pb_def.returncode, 0, pb_def.stderr)
+        pb_def_meta = json.loads(pb_def.stdout)
+        self.assertEqual(pb_def_meta["selected_options"]["F01"], "A")
+        pb_def_md = Path(pb_def_meta["prototype_brief"]).read_text(encoding="utf-8")
+        self.assertIn("Option A (Keep topology expanded — tighten card padding)", pb_def_md)
+        self.assertIn("*(Recommended default)*", pb_def_md)
+        self.assertIn("Data Source Clarifications & Surface Fact Contradictions", pb_def_md)
+
+        # --option F02:B (synthetic keep-current option) + --include-unvalidated F04 + --reject F03
+        pb_flags = self.run_cli(
+            "prototype-brief",
+            "--dir",
+            str(self.run_dir),
+            "--option",
+            "F02:B",
+            "--reject",
+            "F03",
+            "--include-unvalidated",
+            "F04",
+        )
+        self.assertEqual(pb_flags.returncode, 0, pb_flags.stderr)
+        flags_meta = json.loads(pb_flags.stdout)
+        self.assertEqual(sorted(flags_meta["accepted_ids"]), ["F01", "F02", "F04"])
+        self.assertEqual(flags_meta["rejected_ids"], ["F03"])
+        flags_md = Path(flags_meta["prototype_brief"]).read_text(encoding="utf-8")
+        self.assertIn("Honor Option B by keeping the current on-screen layout unchanged", flags_md)
+
+        # Explicit --accept F01:B whitelist mode
+        pb_wl = self.run_cli("prototype-brief", "--dir", str(self.run_dir), "--accept", "F01:B")
+        self.assertEqual(pb_wl.returncode, 0, pb_wl.stderr)
+        wl_meta = json.loads(pb_wl.stdout)
+        self.assertEqual(wl_meta["accepted_ids"], ["F01"])
+        self.assertEqual(wl_meta["selected_options"], {"F01": "B"})
+
+        # JSON decisions file with _fact_clarifications and _next_step=report_only, plus negative tests
+        dec_json = self.run_dir / "decisions.json"
+        dec_json.write_text(
+            json.dumps(
+                {
+                    "F01": {"status": "accept", "option": "B", "note": "Fold behind button — keep counter"},
+                    "F02": "reject",
+                    "F03": {"status": "accept"},
+                    "_fact_clarifications": [{"topic": "Daily Spend | Quota", "note": "Billing ledger wins"}],
+                    "_next_step": "report_only",
+                }
+            ),
+            encoding="utf-8",
+        )
+        pb_j = self.run_cli("prototype-brief", "--dir", str(self.run_dir), "--decisions", str(dec_json))
+        self.assertEqual(pb_j.returncode, 0, pb_j.stderr)
+        j_meta = json.loads(pb_j.stdout)
+        self.assertTrue(j_meta["report_only"])
+        self.assertFalse(j_meta["build_prototype"])
+        self.assertEqual(j_meta["fact_clarification_count"], 1)
+        j_md = Path(j_meta["prototype_brief"]).read_text(encoding="utf-8")
+        self.assertIn("[REPORT_ONLY]", j_md)
+        self.assertIn("Billing ledger wins", j_md)
+        self.assertIn("Fold behind button — keep counter", j_md)
+
+        # Malformed or unknown option/ID in --decisions must fail loudly (non-zero exit code)
+        bad_dec = self.run_dir / "bad_decisions.md"
+        bad_dec.write_text("- [ACCEPT:Z] **F01** (hide_advanced): Live topology\n", encoding="utf-8")
+        self.assertNotEqual(
+            self.run_cli("prototype-brief", "--dir", str(self.run_dir), "--decisions", str(bad_dec)).returncode, 0
+        )
+        empty_dec = self.run_dir / "empty_decisions.md"
+        empty_dec.write_text("# Empty decisions\n\nNo bullets here.\n", encoding="utf-8")
+        self.assertNotEqual(
+            self.run_cli("prototype-brief", "--dir", str(self.run_dir), "--decisions", str(empty_dec)).returncode, 0
+        )
+
+        # Real JS -> Python round-trip: execute report.html's inline buildDecisionsMarkdown() via Node if available
+        node_bin = _shutil.which("node")
+        if node_bin:
+            scripts = _re.findall(r"<script(?![^>]*type=['\"]application/json['\"])[^>]*>(.*?)</script>", html_text, _re.S)
+            self.assertEqual(len(scripts), 1)
+            js_harness = self.run_dir / "eval_report_js.js"
+            js_harness.write_text(
+                """
+                const fs = require('fs');
+                const vm = require('vm');
+                const html = fs.readFileSync(process.argv[2], 'utf8');
+                const jsonRaw = html.match(/<script id="report-data" type="application\\/json">([\\s\\S]*?)<\\/script>/)[1];
+                const jsCode = html.match(/<script>([\\s\\S]*?)<\\/script>/)[1];
+                function makeNode(tag) {
+                  return {
+                    tagName: tag, className: '', textContent: '', value: '', type: '', name: '',
+                    checked: true, open: false, style: {}, children: [],
+                    classList: { toggle(){}, add(){}, remove(){} },
+                    appendChild(c){ this.children.push(c); return c; },
+                    removeChild(c){ return c; },
+                    append(...cs){ this.children.push(...cs); },
+                    querySelector(){ return makeNode('input'); },
+                    dispatchEvent(){}, focus(){}, select(){}
+                  };
+                }
+                const byId = {};
+                ['r-title','r-subtitle','r-pills','sec-blueprint','sec-forks','sec-bundle','sec-unval','sec-ledger',
+                 'dec-summary','proto-check','proto-label','copy-btn','export-btn','copy-fallback','copy-fallback-msg','copy-fallback-ta'
+                ].forEach(id => { byId[id] = makeNode('div'); });
+                byId['report-data'] = { textContent: jsonRaw };
+                const ctx = {
+                  document: {
+                    getElementById(id){ return byId[id] || makeNode('div'); },
+                    createElement(t){ return makeNode(t); },
+                    createTextNode(t){ return { textContent: t }; },
+                    body: makeNode('body'),
+                    execCommand(){ return false; }
+                  },
+                  navigator: {},
+                  Blob: function(){},
+                  URL: { createObjectURL(){ return ''; } },
+                  setTimeout: () => {}
+                };
+                vm.createContext(ctx);
+                vm.runInContext(jsCode, ctx);
+                // Simulate user note with em-dash, fact note, and unchecking prototype toggle
+                ctx.vm_test = () => {
+                  // Test clipboard restricted fallback (execCommand returns false -> must open copy-fallback)
+                  byId['copy-btn'].onclick();
+                  return JSON.stringify({
+                    md_default: ctx.buildDecisionsMarkdown(),
+                    fallback_display: byId['copy-fallback'].style.display,
+                    btn_label: byId['copy-btn'].textContent
+                  });
+                };
+                process.stdout.write(ctx.vm_test());
+                """,
+                encoding="utf-8",
+            )
+            node_run = subprocess.run(
+                [node_bin, str(js_harness), str(self.run_dir / "report.html")],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(node_run.returncode, 0, node_run.stderr)
+            js_out = json.loads(node_run.stdout)
+            self.assertEqual(js_out["fallback_display"], "block")
+            self.assertNotEqual(js_out["btn_label"], "Copied")
+
+            real_dec_md = self.run_dir / "real_js_decisions.md"
+            real_dec_md.write_text(js_out["md_default"], encoding="utf-8")
+            pb_real = self.run_cli("prototype-brief", "--dir", str(self.run_dir), "--decisions", str(real_dec_md))
+            self.assertEqual(pb_real.returncode, 0, pb_real.stderr)
+            real_meta = json.loads(pb_real.stdout)
+            self.assertEqual(real_meta["accepted_ids"], ["F01", "F03", "F02"])
+            # Real JS export with no user note must NOT fabricate a User note from "Option A: ..."
+            real_brief_md = Path(real_meta["prototype_brief"]).read_text(encoding="utf-8")
+            self.assertNotIn("User note", real_brief_md)
+
+    def test_parallel_multiprocess_state_locking(self) -> None:
+        par_dir = self.tmp / "run_parallel_mp"
+        roles = [
+            {"id": f"role{i}", "name": f"Role {i}", "background": "Web user", "goal": f"Goal {i}"}
+            for i in range(1, 4)
+        ]
+        cfg = self.base_init_cfg(
+            roles=roles,
+            shared_account=True,
+            mutable_backend=False,
+            execution_mode="parallel",
+        )
+        self.assertEqual(self.run_cli("init", "--dir", str(par_dir), "--json", "-", stdin_data=cfg).returncode, 0)
+        self.assertEqual(self.run_cli("confirm-setup", "--dir", str(par_dir), "--json", "-", stdin_data={}).returncode, 0)
+
+        # Spawn 3 concurrent worker scripts hammering lock-script, 3 intent/observe pairs, and register-screen
+        worker_code = (
+            "import json, subprocess, sys\n"
+            "wt, rdir, rid, png = sys.argv[1:5]\n"
+            "def call(*a, data=None):\n"
+            "    p = subprocess.run([sys.executable, wt, *a], input=json.dumps(data) if data else None, text=True, capture_output=True)\n"
+            "    assert p.returncode == 0, f'{rid} {a}: {p.stdout} {p.stderr}'\n"
+            "    return json.loads(p.stdout)\n"
+            "call('lock-script', '--dir', rdir, '--role', rid, '--json', '-', data={\n"
+            "    'prior_familiar_tools': ['Tool'], 'expected_first_move': 'Start main',\n"
+            "    'expected_steps': [{'step': 1, 'action': 'Act', 'expect_next_at': 'Main panel'}], 'self_rescue_habit': 'Nav'\n"
+            "})\n"
+            "for s in range(3):\n"
+            "    tok = call('intent', '--dir', rdir, '--role', rid, '--json', '-', data={\n"
+            "        'will_do': f'Step {s} action', 'expect_see': 'Updated table state', 'expect_next_at': 'Right side panel'\n"
+            "    })['token']\n"
+            "    call('observe', '--dir', rdir, '--role', rid, '--json', '-', data={\n"
+            "        'token': tok, 'screenshot': png, 'url': 'https://example.test/estimator',\n"
+            "        'main_body_linked': 'yes' if s == 0 else 'na', 'outcome_matched': 'yes',\n"
+            "        'next_at_hand': 'done' if s == 2 else 'yes', 'needed_crutch': 'no', 'self_rescue': 'na',\n"
+            "        'actual_summary': f'Completed step {s}'\n"
+            "    })\n"
+            "call('register-screen', '--dir', rdir, '--role', rid, '--json', '-', data={\n"
+            "    'screen_id': 'SCR01', 'screenshot': png, 'url': 'https://example.test/estimator', 'verbatim_quote': 'Healthy'\n"
+            "})\n"
+        )
+        procs = [
+            subprocess.Popen(
+                [sys.executable, "-c", worker_code, str(SCRIPT), str(par_dir), f"role{i}", str(self.png1)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            for i in range(1, 4)
+        ]
+        for p in procs:
+            out, err = p.communicate(timeout=30)
+            self.assertEqual(p.returncode, 0, f"stdout={out}\nstderr={err}")
+
+        final_state = json.loads((par_dir / "state.json").read_text(encoding="utf-8"))
+        for i in range(1, 4):
+            rid = f"role{i}"
+            self.assertEqual(final_state["roles"][rid]["step_count"], 3)
+            self.assertEqual(final_state["roles"][rid]["screen_count"], 1)
+            self.assertEqual(final_state["roles"][rid]["status"], "completed_effortless")
+            lines = (par_dir / "roles" / rid / "trace.jsonl").read_text(encoding="utf-8").strip().splitlines()
+            self.assertEqual([json.loads(x)["step_id"] for x in lines], ["S01", "S02", "S03"])
 
 
 if __name__ == "__main__":
