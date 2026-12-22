@@ -1,9 +1,9 @@
 ---
 name: ux-walkthrough
-description: Use when evaluating a live web app, admin tool, SaaS workflow, configuration form, or monitoring dashboard from a real user's perspective without reading source code ("walk through this UI", "review the UX of this page", "why is this workflow confusing", "simplify this cluttered screen"). Splits blind prior expectations from live full-viewport walkthroughs across fresh isolated sub-agents, records pre-action expectations and post-action screenshots in a state-machine ledger, audits screenshots independently to catch softened self-reports, protects effortless designs, and validates fixes against a 6-step product subtraction ladder before producing an isomorphic Markdown and interactive HTML report. Not for pure marketing or editorial layout aesthetics, code-level accessibility or security audits, or editing frontend source code directly.
+description: Use when evaluating a live web app, admin tool, SaaS workflow, configuration form, or monitoring dashboard from a real user's perspective without reading source code ("walk through this UI", "review the UX of this page", "why is this workflow confusing", "simplify this cluttered screen"). Splits blind prior expectations from live full-viewport walkthroughs across fresh isolated sub-agents, records pre-action expectations and post-action screenshots in a state-machine ledger, audits screenshots independently to catch softened self-reports, protects effortless designs, and validates fixes against a 6-step product subtraction ladder before producing an isomorphic Markdown and interactive HTML report, then optionally builds a standalone clickable redesign prototype on user approval. Not for pure marketing or editorial layout aesthetics, code-level accessibility or security audits, or editing target frontend production source code directly.
 license: MIT
 metadata:
-  version: "1.1"
+  version: "1.4"
 ---
 
 # Walkthrough
@@ -23,7 +23,7 @@ Read the three reference files next to this file before dispatching sub-agents:
 - **Not for**:
   - pure marketing pages, landing posters, or editorial typography polish with no task loop;
   - code-level quality reviews, DOM-attribute WCAG compliance scans, or security testing;
-  - directly editing frontend CSS or component code.
+  - directly editing target frontend production CSS or component source code (an optional standalone offline HTML prototype may be generated in `<run-dir>` only after user sign-off).
 
 ## Sub-agent rules
 
@@ -39,9 +39,11 @@ Read the three reference files next to this file before dispatching sub-agents:
 Pick a fresh `<run-dir>` outside any target repository. Gather from the user (or draft in 4 compact lines for user sign-off):
 1. **Target & mode**: entry URL(s) for `live` mode (`http://`, `https://`, or local prototype `file://`), or ordered screenshot paths for `screenshot-pack` mode.
 2. **Sample scope**: `multi` (2–3 concrete instances or dashboards to separate systemic issues from one-off data) or `single` with an explicit `single_sample_reason` (for single-instance pages such as global settings).
-3. **Roles & goals** (1–4 roles): each role has a realistic `background`, an outsider **user `goal`** (never a click script), and an optional `profile_slot`. If multiple roles share one authenticated test account against a mutable backend, set `shared_account: true` (`execution_mode` auto-locks to `"serial"` with entry-URL reset between roles).
+3. **Roles & goals** (1–4 roles): each role has a realistic `background`, an outsider **user `goal`** (never a click script), and an optional `profile_slot`.
+   - **Parallel vs serial execution**: if multiple roles share one authenticated test account **whose backend persists server-side drafts or filters across tabs** (`mutable_backend: true`), `execution_mode` auto-locks to `"serial"` with entry-URL reset between roles. For **strictly read-only walkthroughs** in independent tabs/sessions where navigation does not mutate server state, pass `"mutable_backend": false` and `"execution_mode": "parallel"` so roles run concurrently instead of queuing for hours. On large multi-page modules (`>=4` sub-pages), assign each role distinct primary sub-pages to avoid 4 roles redundantly walking the exact same dead-end screens.
+   - **Anchor on real user goals, never fabricate textbook roles**: if the user only provides a URL or a vague complaint ("this page feels messy"), ask **one direct question about the real job-to-be-done**—what main question or cross-flow/cross-item comparison they open this screen to answer, and whether the screen is meant for read-only observation or active operations. Never ask "which existing layout is intentional" (which anchors on flawed implementations), and never silently invent generic textbook roles that assume away unified comparison or send an agent hunting for write/rerun buttons on a read-only monitor. When drafting roles in the 4-row table, state your assumed primary user goal explicitly so mismatches stand out before the user says "ok".
    - **Same-session prototype anti-leak rule**: if you just built a prototype in this conversation before running `ux-walkthrough`, keep `roles[].background` and `roles[].goal` strictly in outsider user words—do **not** leak internal component names, architecture terms, or demo scenario-switcher labels into `roles[].goal` (Beat A sees `role.background` and `role.goal` before opening the page). Put prototype demo-switch hints or scenario checklists in `sample_notes`, which is unlocked only in Stage 2B after Beat A's mental script is locked.
-4. **Locked business rules & mutation boundaries**: rules already decided by the team (so the audit judges whether the UI communicates them clearly instead of attacking the rule itself) and any extra `forbidden_actions`.
+4. **Locked business rules & mutation boundaries**: constraints already decided by the team (so the audit never proposes violating them—do **not** force the UI to print internal subsystem-separation rules as top banners when two unrelated features simply belong apart) and any extra `forbidden_actions`. If running a **follow-up walkthrough round** after a refactor, carry forward prior `preserved_good_designs` and user-valued visualizations into `locked_rules` so Round 2 never folds or removes what Round 1 protected.
 
 Initialize the run using this exact JSON schema (no need to inspect `walkthrough.py` source):
 
@@ -64,14 +66,16 @@ python3 "$WT" init --dir <run-dir> --json - <<'EOF'
   "forbidden_actions": ["Do not click final save, publish, or delete"],
   "sample_notes": "Optional Stage 2B-only instructions (e.g., demo scenario toggles to visit; hidden from Beat A)",
   "shared_account": true,
-  "execution_mode": "serial",
+  "mutable_backend": false,
+  "execution_mode": "parallel",
+  "isolation_level": "tier2_cli_browser",
   "max_steps": 18,
   "lang": "en"
 }
 EOF
 ```
 
-For `sample_mode: "single"`, add `"single_sample_reason": "..."`. For `mode: "screenshot-pack"`, omit `urls` and pass `"screenshot_pack": ["/abs/path/1.png", ...]`.
+For `sample_mode: "single"`, add `"single_sample_reason": "..."`. For `mode: "screenshot-pack"`, omit `urls` and pass `"screenshot_pack": ["/abs/path/1.png", ...]`. Set `"isolation_level"` honestly (`tier1_method_route`, `tier2_cli_browser`, `tier3_host_browser`, or `tier4_screenshot_pack`), and set `"mutable_backend": true` (`"execution_mode": "serial"`) when a shared test account persists server-side filters or workspace drafts across tabs.
 
 Confirm the setup with the user before starting:
 - **Fast default (text confirmation)**: show a compact 4-row summary table in chat; once the user confirms, run `python3 "$WT" confirm-setup --dir <run-dir> --json - <<'EOF' {"notes": "user confirmed"} EOF`.
@@ -128,27 +132,55 @@ The auditor must:
 3. **Write structured subtraction findings** (`audit/findings.json`) following `references/design-lenses.md` and `references/simplicity-playbook.md`:
    - **Dual evidence anchors**: every finding binds either `evidence_type: "step"` (`step_id` in `trace.jsonl`) or `evidence_type: "screen"` (`screen_id` in `screens.json` + `verbatim_quote`).
    - **Structured action ladder**: `action_type` must be one of `delete_noise`, `combine`, `hide_advanced`, `displace_to_system`, `rearrange_to_hand`, `rename_or_constrain` (or `exception_inline_cue` with explicit `exception_justification` for locked rules that cannot be removed structurally).
+   - **Test Step 2 (`combine` by primary entity) before Step 3 (`hide_advanced` tab-splitting), and forbid lift-and-shift tab stuffing**: never reflexively split co-displayed flows into separate Tabs just because a flat table mixes rows ("lazy tab-splitting")—first check whether `N × M` flat rows should be re-keyed onto the `N` primary entities (`combine`). Conversely, when merging multiple old pages into one detail view, mandate stripping repeated header/status cards from child tabs, folding hollow 1–2-field tabs into the main view, and linking bidirectionally to existing canonical peer pages rather than cloning duplicate sub-tabs.
+   - **Protect live visualizations & separate runtime faults from hygiene reminders**: never dismiss data-bound topology/flow visualizations as static noise or silently fold them inside `needs_owner_decision: false` (Gate 5 forbids `needs_owner_decision: false` on `hide_advanced` and `exception_inline_cue`; demoting any primary-viewport visual must also be an explicit owner decision fork). When removing green badge noise, keep live runtime failures (red/amber row accent, sorted to top) visually separate from version/metadata hygiene reminders (muted inline text).
    - **Zero-sum primary viewport**: whenever `promotes_to_primary_viewport: true` and `fills_missing_state: false`, fill `replaces_or_demotes` naming what gets removed or demoted.
    - **Black-box honesty**: `hide_advanced` findings must include a frequency-hypothesis tag (`[Frequency Hypothesis — confirm usage frequency with owner]` or Chinese equivalent); cross-page/intra-page numeric discrepancies must be tagged as `Surface Fact Contradiction [Needs Owner/Data Check]` rather than guessing backend vs frontend root causes.
-   - **Before/After Attention Card**: provide `attention_cards` per reviewed page (`core_question`, `after_top_focal_points` with at most 3 items, and `dispositions` mapping current elements to Keep / Delete / Combine / Hide / Displace / Rearrange) plus optional `pin: {"x_pct": 0..100, "y_pct": 0..100}` normalized viewport coordinates.
+   - **Before/After Attention Card & Progressive Decision Layer**: populate `redesign_blueprint` (plain 1-sentence `headline` + `before_after` structure table), `fact_contradictions` (compact rows for cross-page data mismatches), a jargon-free `one_line_summary` on every finding, and `attention_cards` (`<=3` focal points + dispositions). Mark `needs_owner_decision: true` **only on genuine product-direction forks (target 2–4 items, max 5)** with a plain `decision_question` and 2–3 concrete `decision_options` (`recommended: true` on the best default); mark `needs_owner_decision: false` on all obvious safety, anti-noise, layout, and broken-affordance fixes so they bundle automatically without overloading the user.
 4. **Run Gate 5 validation**:
    `python3 "$WT" check-findings --dir <run-dir> --findings <run-dir>/audit/findings.json`
    - If validation fails, send the exact error list **together with the relevant screenshots and context** back to the auditor for **at most 1 revision**.
    - If a second check still fails, run `python3 "$WT" check-findings --dir <run-dir> --findings <run-dir>/audit/findings.json --accept-unvalidated`: valid findings pass cleanly and failing items are kept at the end of the report tagged `[Unvalidated: <reason>]` for human sign-off rather than silently dropped.
 
-### Stage 4 & 5: Isomorphic report & user sign-off
+### Stage 4: Isomorphic 3-layer decision report & 1-screen chat handoff
 
 Run `python3 "$WT" build-report --dir <run-dir>`.
 
-This produces two strictly isomorphic files in `<run-dir>` in the chosen language (`en` or `zh`):
-- `report.md` (SSOT): summary metrics, isolation level banner, preserved 0-friction designs, auditor overrides, findings grouped by severity with dual-anchor evidence and 6-step fixes, and Before/After Attention Cards (`<=3` focal points + disposition table).
-- `report.html`: standalone local review page showing the exact same findings, 0–100% DPR-safe callout pins on full-viewport screenshots, the Before/After Attention Card, and per-finding `Accept / Reject / Note` controls that export `decisions.md`.
+This produces two strictly isomorphic files in `<run-dir>` in the chosen language (`en` or `zh`), separating the **human decision view** from the **full engineering evidence SSOT**:
+- `report.html`: progressive 3-layer decision page — (1) **Before → After Blueprint** & preserved good designs at the top, (2) **2–4 Key Product Fork Cards** with pre-selected `Option A (Recommended)` / `Option B` radios plus a compact **Surface Fact Contradictions** check table, and (3) **Pre-Selected Obvious Fix Bundle** rendered as compact 1-line checkboxes that expand on click to reveal full-viewport screenshots with 0–100% DPR-safe callout pins (`Copy for chat` & `Export decisions.md` at bottom).
+- `report.md` (SSOT): same top-down decision overview at the top, followed by the complete per-finding evidence ledger and Attention Cards for downstream prototype or code implementation.
 
-Give the user both file paths (`report.html` and `report.md`) plus a short summary: role outcomes, friction & auditor-override counts, preserved good designs, and top findings.
+When the host supports background shell commands, serve `<run-dir>` on a local `127.0.0.1` HTTP port so the user gets an instant clickable browser preview URL alongside the local file paths.
+
+**Anti-overload chat handoff rule (keep the Stage 4 chat message within 1 screen / ~350–500 words—NEVER dump all 10–20 findings or academic terms into chat!)**:
+1. **Preview links**: `http://127.0.0.1:<port>/report.html` + `report.html` and `report.md` file paths.
+2. **What the new UI looks like (3–5 plain lines)**: present the Before → After blueprint and name the preserved good designs in plain user language (zero `F01/F09` ID soup, zero cognitive-science jargon).
+3. **Only the 2–4 Key Fork Choices**: present each `needs_owner_decision: true` fork as a crisp `A (Recommended) / B` multiple-choice question, plus 1 line noting that `M` obvious safety/de-cluttering fixes are pre-selected in `report.html` (and `K` data contradictions are listed for data-source check if present).
+4. **1-line effortless sign-off prompt**: ask whether to **build the standalone clickable prototype (`prototype.html`)** (explicitly **recommend** building `prototype.html` first whenever the blueprint involves cross-page restructuring or deep layout reorganization, since jumping straight to production component edits biases coders toward wrapping old cards in new tabs), letting the user reply in one short line (e.g., *"Use defaults and build prototype"* or *"2B, build prototype"*, or paste from `Copy for chat`).
+
+**Consent stop**: Never auto-generate the prototype before the user explicitly approves building it. If the user replies "just build the prototype" without overriding options, apply the recommended fork defaults without unilaterally splitting co-displayed workflows (or include a live A/B view toggle in the prototype).
+
+### Stage 5 (Optional, on user approval): Interactive redesign prototype
+
+Enter this stage **only** after the user approves building a prototype and confirms their finding decisions. Still keep strict black-box discipline: write the prototype strictly inside `<run-dir>/prototype.html` and never read or edit the target application's repository source code.
+
+1. **Freeze the prototype contract**:
+   `python3 "$WT" prototype-brief --dir <run-dir> [--decisions <path> | --accept F01:B,F02 | --option F01:B --reject F03 --include-unvalidated F04]`
+   - With `--decisions <path>` (exported or pasted `decisions.md`), `[ACCEPT[:OPT]]` items, user notes, `Data Source Clarifications`, and `[PROTOTYPE]` / `[REPORT_ONLY]` next-step flags are imported verbatim while `[REJECT]`/`[UNDECIDED]` items are excluded.
+   - With no `--decisions` and no `--accept`, all validated findings are accepted using each fork's `recommended: true` default option (override specific fork choices via `--option F01:B`, exclude items via `--reject F03`, or opt in `[Unvalidated]` reserve items via `--include-unvalidated F04`); passing `--accept F01[:OPT],F02` switches to an explicit whitelist accepting only the listed IDs.
+   - Read `<run-dir>/prototype_brief.md` before authoring HTML (if `report_only: true`, stop and do not generate `prototype.html`).
+2. **Build `<run-dir>/prototype.html`** as a single self-contained, zero-dependency offline HTML file (`file://`-safe, desktop `1440x900` primary layout):
+   - **Honor decisions strictly**: implement every accepted finding's 6-step fix (`delete_noise`, `combine`, `hide_advanced`, `displace_to_system`, `rearrange_to_hand`, `rename_or_constrain`) and leave rejected/skipped items unchanged.
+   - **Protect good designs & locked rules**: keep every item in `preserved_good_designs` intact and reachable, and reflect all `locked_rules` clearly. Fold low-frequency controls into clear progressive disclosure rather than silently deleting them.
+   - **Enforce the Attention Card**: keep at most **3 primary focal points** answering the screen's `L0` core question, place the next action at hand, and do not reintroduce standalone patch paragraphs or tooltip walls.
+   - **Make it real & clickable**: use realistic sanitized domain labels and data observed in the walkthrough screenshots (no lorem ipsum, zero secrets or PII). Wire real interactions (tabs/filters, progressive-disclosure panels, slide-over drawers/modals with safe defaults).
+   - **Include a slim collapsible Prototype Preview Bar** at the top with: key state toggles (e.g., Normal / Anomaly / Empty), an expandable **Changes Applied (`F01`, `F02`...)** drawer mapping each accepted finding to what changed, and a direct link back to `./report.html`.
+3. **Visual self-check**: when a live browser tool is available, open `file://<run-dir>/prototype.html` at `1440x900`, capture `<run-dir>/prototype-preview.png` (plus 1 key interactive state if useful), inspect the PNG directly via image reading to verify there is no clipping, overflow, or primary-viewport clutter, and fix any visual defect before replying.
+4. **Hand back & offer the next loop**: give the user `<run-dir>/prototype.html` (plus its local `127.0.0.1` HTTP preview link when background shell serving is available, and the preview screenshot path if taken), concisely list which findings were implemented vs skipped and which good designs were preserved, and offer two clean next options: refine the prototype further, or run a fresh black-box `ux-walkthrough` round on the prototype URL to verify friction dropped.
 
 ## Gotchas
 
-- Always pass `--json - <<'EOF'` to `walkthrough.py` when text contains `$` amounts, quotes, or multiline strings to prevent shell variable expansion.
+- Always pass `--json - <<'EOF'` to `walkthrough.py` when text contains `$` amounts, quotes, or multiline strings to prevent shell variable expansion—and inside single-quoted `<<'EOF'`, never escape `$` as `\$` (write plain `$40.02`, since `\$` is invalid JSON).
 - Never prune genuinely needed domain capabilities to make a screen look empty; move low-frequency controls to `hide_advanced` with a frequency-hypothesis tag instead.
 - Never cite internal codebase knowledge or guess unverified backend root causes.
 - Always answer the user in the language they write in.

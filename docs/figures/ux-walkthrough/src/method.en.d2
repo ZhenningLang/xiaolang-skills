@@ -37,7 +37,9 @@ audit: "3. Independent screenshot auditor (dual anchors: step_id or static scree
 
 gate: "Structured Gate 5 check\nForbids standalone explanation/tooltip patches; requires demotion target\nwhen promoting into a crowded primary viewport; 1 context-aware retry then [Unvalidated]" { class: changed }
 
-report: "4-5. Isomorphic report.md (SSOT) + report.html\n0-100% DPR-safe pins + Before/After Attention Card (<=3 focal points)\n+ disposition table -> export decisions.md" { class: new }
+report: "4. 3-Layer Decision Report (report.html + report.md SSOT)\n1) Before -> After Blueprint & preserved designs  2) 2-4 A/B fork radios + fact check\n3) Pre-selected 1-line fix bundle (click for PNG pins) + 1-screen chat summary" { class: new }
+
+proto: "5. Optional redesign prototype (only on user approval)\nFreeze accepted/rejected rules via prototype-brief -> standalone offline prototype.html\n(preserves 0-friction designs + Change Map bar + 1440x900 visual self-check; zero repo edits)" { class: changed }
 
 inp -> setup { class: hero }
 setup -> blind: "Blind prior script" { class: hero }
@@ -46,3 +48,4 @@ sim -> audit: "Trace, PNGs and static screens" { class: hero }
 audit -> gate: "Validate JSON"
 gate -> audit: "Retry once with PNGs"
 audit -> report: "Pass (or tagged reserve)" { class: hero }
+report -> proto: "User approves prototype" { class: hero }

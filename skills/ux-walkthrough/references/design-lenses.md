@@ -11,14 +11,16 @@ Use these five layers and eleven empirical cognitive rules during Stage 2B obser
 2. **`L1` Object Model & Concept Minimization (OOUX + Tesler)**
    - Does the screen expose user-meaningful business objects, or leak database tables, internal hashes, and service topology?
    - Are object names, status enums, and entity lists consistent across pages?
+   - **Primary-entity key check**: when a table feels chaotic, sorts poorly across mixed rows, or shows a row count (`N × M`) clashing with header totals (`N`), check whether `N` real business entities were flattened into `N × M` loose rows across parallel flows/environments instead of keyed as `1 row = 1 primary entity` with aligned multi-flow columns.
    - How many new internal concepts must a first-time user decode before completing one basic task? Which fields can the system infer or merge?
-   - **Rule separation**: distinguish **locked business rules** (already chosen by the team) from **communication failure** (the UI failed to make the rule obvious at a glance).
+   - **Rule separation (no forced boundary banners)**: distinguish **locked business rules** (already chosen by the team, so you do not propose violating them) from actual user-facing communication failures. **Never** demand a top banner or cross-link just to announce that two unrelated subsystems are separate—unrelated features isolate best by not mentioning each other unless users genuinely collide with that boundary mid-task.
 3. **`L2` Spatial Orientation, Scent & Context Continuity**
    - **Trunk Test (5-second drop-in)**: dropped directly onto a deep subpage, can the user tell where they are, what this page is for, what options exist, and how to go back?
    - **A → B Information Scent**: seeing an anomaly in view A, can the user click straight to view B without memorizing IDs or re-typing filters? Does the URL preserve shareable view state?
 4. **`L3` Preattentive Visual Budget, 3-Second Skim & 80/20 Hiding**
    - On a full-viewport screenshot, where do the first 3 eye fixations land? Do they answer the `L0` question?
-   - Count competing visual accents: repeated green "OK / Healthy" badges on every row destroy anomaly pop-out.
+   - Count competing visual accents: repeated green "OK / Healthy" badges on every row destroy anomaly pop-out. Conversely, after removing green noise, **separate live runtime failures from governance/hygiene reminders**: never lump real outages/latency spikes and benign metadata reminders (such as an older pinned version or missing optional registry field) into the same row-leading warning stripe or unsorted "Needs Attention" bucket.
+   - **Protect live domain visualizations**: distinguish decorative marketing fluff from data-bound topology diagrams, architecture flows, or state maps that encode live metrics and mental models—never dismiss a working visual mental model as "static noise" just to hoist a raw table.
    - Check whether critical warnings sit in top banners or muted footers (banner blindness), or whether every row starts with the same prefix (F-pattern scanning failure).
    - Check configuration hygiene: are 80% low-frequency expert parameters sprawled across the primary viewport, or conversely are top-20% core actions buried in hover-only menus?
    - **Patch-text audit**: flag any visible paragraph longer than 1 sentence or hover tooltip that exists only to explain away a confusing control or ambiguous label.
@@ -47,5 +49,5 @@ Use these five layers and eleven empirical cognitive rules during Stage 2B obser
 
 Because source code, backend responses, and production click telemetry are intentionally out of scope:
 - **Numeric / Cross-Page Conflicts**: Report as `Surface Fact Contradiction [Needs Owner/Data Check]`. State the exact two surface values and where each appeared; never speculate whether the bug is in backend SQL or frontend mapping.
-- **Low-Frequency Configuration Hiding (`hide_advanced`)**: Always attach `[Frequency Hypothesis — confirm usage frequency with owner]` (or `[频率假设：待结合真实频次确认]`). Frame hiding as a task-flow hypothesis for the product owner to verify against real usage.
+- **Low-Frequency Configuration Hiding (`hide_advanced`)**: Always attach `[Frequency Hypothesis — confirm usage frequency with owner]` (or `[频率假设：待结合真实频次确认]`). Frame hiding as a task-flow hypothesis for the product owner to verify against real usage. When co-displayed flows on one screen could either be low-frequency leftovers (`hide_advanced`) or intentionally co-monitored dimensions of the same primary entity (Step 2 `combine`), present that product-intent fork explicitly rather than unilaterally betting on tab-splitting.
 - **Unseen Paths**: Never claim what happens behind a mutation-blocked button or missing screenshot. Mark explicitly as `Skipped (Mutation-Risk)` or `UNVERIFIED_MISSING_SCREEN`.

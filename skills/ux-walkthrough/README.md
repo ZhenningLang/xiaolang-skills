@@ -16,7 +16,7 @@ Do not use it:
 
 - for pure marketing landing pages, brand posters, or long-form editorial typography polish with no task loop;
 - for code-level quality audits, DOM-attribute WCAG scans, or security testing;
-- when you want the agent to edit frontend CSS or component source code directly.
+- when you want the agent to edit target frontend production CSS or component source code directly (the skill can optionally generate a standalone offline redesign prototype in `<run-dir>` after user sign-off, without touching repository code).
 
 ## 2. How it works
 
@@ -27,7 +27,7 @@ Do not use it:
 3. **Beat B — Live walkthrough.** A brand-new fresh sub-agent runs outside the target git repository, captures full desktop screenshots, and logs each semantic user sub-goal in two steps: lock the expectation before acting (`intent`), perform the action and inspect the screenshot, then record four objective friction checks (`observe`). Friction accumulates across the whole journey instead of killing the browser mid-flow. Static 0-click visual noise is registered separately as static screens.
 4. **Independent screenshot audit.** Another fresh sub-agent inspects the PNG screenshots against the trace to catch softened self-reports, explicitly lists 0-friction designs that should be preserved, and proposes fixes using an ordered 6-step subtraction ladder:
    - **Delete noise** (without cutting real user capability) -> **Combine fragments** -> **Hide low-frequency controls** (tagged as a black-box frequency hypothesis) -> **Displace work to the system** -> **Rearrange to hand** (naming what gets demoted when promoting into a crowded primary viewport) -> **Rename or constrain**.
-5. **Isomorphic report & sign-off.** The script writes `report.md` and an interactive offline `report.html` containing the exact same findings, viewport-normalized callout pins, a Before/After Attention Card (at most 3 focal points plus an element disposition table), and Accept/Reject/Note buttons that export `decisions.md`.
+5. **3-layer progressive decision report & optional redesign prototype.** To avoid dumping a raw wall of findings onto the human decision-maker, `report.html` and `report.md` lead with a plain-language **Before → After Blueprint** and preserved good designs, highlight only the **2–4 genuine product-direction forks** as `Option A (Recommended) / Option B` radio choices (plus a compact data-contradiction table), and fold all obvious safety/de-cluttering fixes into a pre-selected 1-line checklist that expands on click to show full-viewport screenshots with callout pins (while keeping the full evidence SSOT intact below for engineering). Chat handoff stays within one screen. Only on user approval does the agent freeze `prototype_brief.md` via `prototype-brief`, build a standalone clickable `prototype.html` outside the target repo, visually self-check it at `1440x900`, and offer an optional second walkthrough round.
 
 ![five cross-host enforcement gates](../../docs/figures/ux-walkthrough/gates.en.png)
 
