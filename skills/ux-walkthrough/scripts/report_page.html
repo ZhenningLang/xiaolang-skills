@@ -54,12 +54,14 @@
   .step-tag { display: inline-block; background: var(--accent); color: #fff; font-size: .75rem; font-weight: 700; padding: 2px 8px; border-radius: 6px; }
   .fork-q { font-size: 1.02rem; font-weight: 700; color: var(--ink); }
   .fork-sub { font-size: .86rem; color: var(--muted); margin: 0 0 12px; }
+  .co-vis-warn { background: var(--warn-soft); border: 1px solid var(--warn-border); color: #92400e; border-radius: 8px; padding: 8px 12px; font-size: .85rem; font-weight: 600; margin: 0 0 12px; }
   .opt-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
   .opt-row { display: flex; align-items: flex-start; gap: 10px; padding: 10px 13px; border: 1px solid var(--line-strong); border-radius: 9px; cursor: pointer; background: var(--subtle); transition: border-color .12s, background .12s; }
   .opt-row:hover { border-color: #93c5fd; }
   .opt-row.selected { border-color: var(--accent); background: var(--accent-soft); }
   .opt-row input[type="radio"] { margin-top: 4px; accent-color: var(--accent); }
   .opt-body { flex: 1; font-size: .91rem; }
+  .opt-detail { font-size: .82rem; color: var(--muted); margin-top: 3px; }
   .rec-pill { display: inline-block; background: var(--ok); color: #fff; font-size: .72rem; font-weight: 700; padding: 1px 7px; border-radius: 999px; margin-left: 6px; vertical-align: middle; }
   .note-input { width: 100%; border: 1px solid var(--line-strong); border-radius: 7px; padding: 6px 10px; font: inherit; font-size: .85rem; background: #fff; }
 
@@ -208,6 +210,7 @@ function renderEvidenceGrid(f, pinLabel, includeNoteInput) {
   addKV(zh ? '落地方案' : 'Proposed fix', f.fix_proposal);
   addKV(zh ? '用户遭遇' : 'User experienced', f.what_user_experienced);
   addKV(zh ? '首屏挤掉 / 降权' : 'Replaces / demotes', f.replaces_or_demotes);
+  addKV(zh ? '同屏可见性代价' : 'Co-visibility trade-off', f.co_visibility_loss);
   addKV(zh ? '认知机制' : 'Mechanism', f.cognitive_mechanism);
   addKV(zh ? '特批理由' : 'Exception justification', f.exception_justification);
   addKV(zh ? '黑盒诚实标注' : 'Honesty tag', f.honesty_tag);
@@ -328,7 +331,7 @@ if (!forkFindings.length) {
   forkFindings.forEach((f, idx) => {
     const opts = f.decision_options || [];
     const recOpt = opts.find(o => o.recommended) || opts[0] || { id: 'A', label: f.one_line_summary || f.title };
-    decisions[f.id] = { status: 'accept', option: recOpt.id, optionLabel: recOpt.label, note: '' };
+    decisions[f.id] = { status: 'accept', option: recOpt.id, optionLabel: recOpt.label, keepCurrent: Boolean(recOpt.keep_current), note: '' };
 
     const card = el('article', undefined, 'fork-card');
     const head = el('div', undefined, 'fork-head');
@@ -339,6 +342,9 @@ if (!forkFindings.length) {
     card.appendChild(head);
     if (f.one_line_summary && f.decision_question && f.one_line_summary !== f.decision_question) {
       card.appendChild(el('p', (zh ? '背景摘要：' : 'Context: ') + f.title + ' — ' + f.one_line_summary, 'fork-sub'));
+    }
+    if (f.co_visibility_loss) {
+      card.appendChild(el('div', (zh ? '同屏可见性代价：' : 'Co-visibility trade-off: ') + f.co_visibility_loss, 'co-vis-warn'));
     }
 
     const optList = el('div', undefined, 'opt-list');
@@ -366,6 +372,7 @@ if (!forkFindings.length) {
         decisions[f.id].status = 'accept';
         decisions[f.id].option = o.id;
         decisions[f.id].optionLabel = o.label;
+        decisions[f.id].keepCurrent = Boolean(o.keep_current);
         refreshForkUI();
       };
       const body = el('div', undefined, 'opt-body');
@@ -373,6 +380,9 @@ if (!forkFindings.length) {
       body.appendChild(document.createTextNode(o.label));
       if (o.recommended) {
         body.appendChild(el('span', zh ? '推荐' : 'Recommended', 'rec-pill'));
+      }
+      if (o.fix_proposal && o.fix_proposal !== o.label) {
+        body.appendChild(el('div', o.fix_proposal, 'opt-detail'));
       }
       row.append(radio, body);
       optList.appendChild(row);
@@ -387,6 +397,7 @@ if (!forkFindings.length) {
       decisions[f.id].status = 'reject';
       decisions[f.id].option = '';
       decisions[f.id].optionLabel = '';
+      decisions[f.id].keepCurrent = false;
       refreshForkUI();
     };
     const skipBody = el('div', zh ? '暂不改动此项（保持现状）' : 'Skip / Keep current behavior unchanged', 'opt-body');
@@ -463,6 +474,7 @@ bundleFindings.forEach(f => {
   cbWrap.onclick = e => {
     e.stopPropagation();
     if (e.target !== cb) {
+      e.preventDefault();
       cb.checked = !cb.checked;
       cb.dispatchEvent(new Event('change'));
     }
@@ -531,6 +543,7 @@ if (unvalFindings.length) {
     cbWrap.onclick = e => {
       e.stopPropagation();
       if (e.target !== cb) {
+        e.preventDefault();
         cb.checked = !cb.checked;
         cb.dispatchEvent(new Event('change'));
       }
@@ -620,6 +633,10 @@ function buildDecisionsMarkdown() {
     const parts = [];
     if (d.status === 'accept' && d.option && d.optionLabel) {
       parts.push((zh ? `选 ${d.option}: ` : `Option ${d.option}: `) + String(d.optionLabel).replace(/\s+/g, ' ').trim());
+    }
+    const cleanCoVis = String(f.co_visibility_loss || '').replace(/\s+/g, ' ').trim();
+    if (d.status === 'accept' && cleanCoVis && !d.keepCurrent) {
+      parts.push((zh ? '同屏可见性代价: ' : 'Co-visibility trade-off: ') + cleanCoVis);
     }
     const cleanNote = String(d.note || '').replace(/\s+/g, ' ').trim();
     if (cleanNote) parts.push((zh ? '批注: ' : 'Note: ') + cleanNote);

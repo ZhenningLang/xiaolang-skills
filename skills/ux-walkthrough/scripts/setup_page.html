@@ -49,7 +49,11 @@
   </section>
 
   <section>
-    <h2 id="lbl-rules">Locked Business Rules &amp; Read-Only Boundaries</h2>
+    <h2 id="lbl-rules">Locked Business Rules, Style Reference &amp; Read-Only Boundaries</h2>
+    <label for="style-ref" id="lbl-style-ref">Reference site modeled after (optional)</label>
+    <input type="text" id="style-ref">
+    <label for="protected-areas" id="lbl-protected">Parts you like — do not touch (one per line, optional)</label>
+    <textarea id="protected-areas"></textarea>
     <label for="locked-rules" id="lbl-locked">Team-locked business rules (one per line)</label>
     <textarea id="locked-rules"></textarea>
     <label for="forbidden-actions" id="lbl-forbidden">Extra forbidden actions (one per line)</label>
@@ -77,7 +81,9 @@ if (zh) {
   document.getElementById('lbl-sample').textContent = '样本模式';
   document.getElementById('lbl-single-reason').textContent = '单样本理由（选 single 时必填）';
   document.getElementById('lbl-roles').textContent = '角色与任务目标';
-  document.getElementById('lbl-rules').textContent = '已锁定业务规则与只读红线';
+  document.getElementById('lbl-rules').textContent = '已锁定规则、对标参考站与只读红线';
+  document.getElementById('lbl-style-ref').textContent = '有没有照着做的参考网站？（可选）';
+  document.getElementById('lbl-protected').textContent = '现有页面哪些地方你喜欢、别动？（每行一条，可选）';
   document.getElementById('lbl-locked').textContent = '团队已锁定业务规则（每行一条）';
   document.getElementById('lbl-forbidden').textContent = '额外禁碰操作（每行一条）';
   document.getElementById('lbl-notes').textContent = '补充说明（可选）';
@@ -94,6 +100,8 @@ const pills = document.getElementById('meta-pills');
 
 document.getElementById('sample-mode').value = data.sample_mode;
 document.getElementById('single-reason').value = data.single_sample_reason || '';
+document.getElementById('style-ref').value = data.style_reference || '';
+document.getElementById('protected-areas').value = (data.protected_areas || []).join('\n');
 document.getElementById('locked-rules').value = (data.locked_rules || []).join('\n');
 document.getElementById('forbidden-actions').value = (data.forbidden_actions || []).join('\n');
 
@@ -117,6 +125,8 @@ function buildPayload() {
     csrf_token: data.csrf_token || '',
     sample_mode: document.getElementById('sample-mode').value,
     single_sample_reason: document.getElementById('single-reason').value.trim(),
+    style_reference: document.getElementById('style-ref').value.trim(),
+    protected_areas: lines('protected-areas'),
     locked_rules: lines('locked-rules'),
     forbidden_actions: lines('forbidden-actions'),
     notes: document.getElementById('notes').value.trim(),

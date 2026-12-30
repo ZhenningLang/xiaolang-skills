@@ -38,6 +38,7 @@ PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 ROLE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 SCREEN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$")
 OPTION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,15}$")
+FINDING_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,23}$")
 
 VALID_MODES = {"live", "screenshot-pack"}
 VALID_SAMPLE_MODES = {"multi", "single"}
@@ -177,6 +178,12 @@ def state_lock(run_dir: Path) -> Iterator[None]:
                 fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
 
+def ensure_run_initialized(run_dir: Path) -> str | None:
+    if not (run_dir / "state.json").is_file():
+        return f"run directory is not initialized (missing state.json): {run_dir}"
+    return None
+
+
 def embed_json_for_script(data: dict | list) -> str:
     """Serialize JSON safely for inline <script type='application/json'> (RFC 8259 valid)."""
     return (
@@ -189,6 +196,41 @@ def embed_json_for_script(data: dict | list) -> str:
 def md_cell(val: object) -> str:
     """Escape pipe characters and collapse newlines inside a GFM table cell."""
     return re.sub(r"\s+", " ", str(val or "")).replace("|", "\\|").strip()
+
+
+def normalize_co_visible_blocks(raw: object) -> list[dict]:
+    if not isinstance(raw, list):
+        return []
+    out: list[dict] = []
+    for entry in raw:
+        if isinstance(entry, str) and entry.strip():
+            out.append({"page": "Page", "scope": "same_screen", "items": [entry.strip()]})
+        elif isinstance(entry, dict):
+            page = str(entry.get("page", "Page")).strip() or "Page"
+            scope = str(entry.get("scope", "same_screen")).strip()
+            if scope not in {"same_screen", "same_page_scroll"}:
+                scope = "same_screen"
+            raw_items = entry.get("items", [])
+            items = [str(x).strip() for x in raw_items if str(x).strip()] if isinstance(raw_items, list) else []
+            if items:
+                out.append({"page": page, "scope": scope, "items": items})
+    return out
+
+
+def format_co_visible_blocks(blocks: list[dict], zh: bool = False) -> list[str]:
+    lines: list[str] = []
+    for b in blocks:
+        if not isinstance(b, dict):
+            continue
+        scope_lbl = (
+            ("同页连续滚屏可见" if b.get("scope") == "same_page_scroll" else "同屏并置可见")
+            if zh
+            else ("same-page continuous scroll" if b.get("scope") == "same_page_scroll" else "same-screen co-visible")
+        )
+        joined = " · ".join(str(x) for x in (b.get("items") or []))
+        if joined:
+            lines.append(f"- **{b.get('page', 'Page')}** [{scope_lbl}]: {joined}")
+    return lines
 
 
 def verify_png(path: Path) -> str | None:
@@ -335,6 +377,9 @@ def cmd_init(args: argparse.Namespace) -> int:
         "hosts": sorted({urlparse(u).netloc.lower() for u in urls if urlparse(u).netloc}),
         "screenshot_pack": shot_pack,
         "locked_rules": [str(x).strip() for x in cfg.get("locked_rules", []) if str(x).strip()],
+        "style_reference": str(cfg.get("style_reference", "")).strip(),
+        "protected_areas": [str(x).strip() for x in cfg.get("protected_areas", []) if str(x).strip()],
+        "co_visible_blocks": normalize_co_visible_blocks(cfg.get("co_visible_blocks", [])),
         "forbidden_actions": [str(x).strip() for x in cfg.get("forbidden_actions", []) if str(x).strip()],
         "sample_notes": str(cfg.get("sample_notes", "")).strip(),
         "shared_account": shared_account,
@@ -377,6 +422,8 @@ def render_setup_html(state: dict, csrf_token: str = "", server_mode: bool = Fal
         "urls": state["urls"],
         "screenshot_pack": state["screenshot_pack"],
         "locked_rules": state["locked_rules"],
+        "style_reference": state.get("style_reference", ""),
+        "protected_areas": state.get("protected_areas", []),
         "forbidden_actions": state["forbidden_actions"],
         "shared_account": state["shared_account"],
         "execution_mode": state["execution_mode"],
@@ -391,6 +438,8 @@ def render_setup_html(state: dict, csrf_token: str = "", server_mode: bool = Fal
 
 def cmd_setup_page(args: argparse.Namespace) -> int:
     run_dir = Path(args.dir).resolve()
+    if err := ensure_run_initialized(run_dir):
+        return fail(err)
     state = load_json(run_dir / "state.json")
     out = run_dir / "setup" / "setup.html"
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -402,6 +451,12 @@ def cmd_setup_page(args: argparse.Namespace) -> int:
 def apply_setup_confirmation(state: dict, payload: dict) -> None:
     if "locked_rules" in payload and isinstance(payload["locked_rules"], list):
         state["locked_rules"] = [str(x).strip() for x in payload["locked_rules"] if str(x).strip()]
+    if "style_reference" in payload:
+        state["style_reference"] = str(payload["style_reference"] or "").strip()
+    if "protected_areas" in payload and isinstance(payload["protected_areas"], list):
+        state["protected_areas"] = [str(x).strip() for x in payload["protected_areas"] if str(x).strip()]
+    if "co_visible_blocks" in payload and isinstance(payload["co_visible_blocks"], list):
+        state["co_visible_blocks"] = normalize_co_visible_blocks(payload["co_visible_blocks"])
     if "forbidden_actions" in payload and isinstance(payload["forbidden_actions"], list):
         state["forbidden_actions"] = [str(x).strip() for x in payload["forbidden_actions"] if str(x).strip()]
     if "sample_mode" in payload and payload["sample_mode"] in VALID_SAMPLE_MODES:
@@ -425,6 +480,8 @@ def apply_setup_confirmation(state: dict, payload: dict) -> None:
 
 def cmd_confirm_setup(args: argparse.Namespace) -> int:
     run_dir = Path(args.dir).resolve()
+    if err := ensure_run_initialized(run_dir):
+        return fail(err)
     try:
         payload = read_json_input(args.json, args.file)
     except Exception as exc:
@@ -441,6 +498,8 @@ def cmd_confirm_setup(args: argparse.Namespace) -> int:
 
 def cmd_serve_setup(args: argparse.Namespace) -> int:
     run_dir = Path(args.dir).resolve()
+    if err := ensure_run_initialized(run_dir):
+        return fail(err)
     state = load_json(run_dir / "state.json")
     token = secrets.token_hex(16)
     page_html = render_setup_html(state, csrf_token=token, server_mode=True).encode("utf-8")
@@ -475,11 +534,16 @@ def cmd_serve_setup(args: argparse.Namespace) -> int:
             if body.get("csrf_token") != token:
                 self.send_error(403)
                 return
-            apply_setup_confirmation(state, body)
-            save_json(run_dir / "state.json", state)
+            with state_lock(run_dir):
+                latest_state = load_json(run_dir / "state.json")
+                apply_setup_confirmation(latest_state, body)
+                if latest_state["sample_mode"] == "single" and not latest_state["single_sample_reason"]:
+                    self.send_error(400)
+                    return
+                save_json(run_dir / "state.json", latest_state)
             confirmed_html = run_dir / "setup" / "confirmed.html"
             confirmed_html.parent.mkdir(parents=True, exist_ok=True)
-            confirmed_html.write_text(render_setup_html(state, server_mode=False), encoding="utf-8")
+            confirmed_html.write_text(render_setup_html(latest_state, server_mode=False), encoding="utf-8")
             result_box["confirmed"] = True
             resp = json.dumps({"ok": True}).encode("utf-8")
             self.send_response(200)
@@ -512,6 +576,8 @@ def cmd_serve_setup(args: argparse.Namespace) -> int:
 
 def cmd_blind_prompt(args: argparse.Namespace) -> int:
     run_dir = Path(args.dir).resolve()
+    if err := ensure_run_initialized(run_dir):
+        return fail(err)
     state = load_json(run_dir / "state.json")
     if not state.get("setup_confirmed"):
         return fail("setup must be confirmed before generating blind prompts.")
@@ -618,6 +684,8 @@ def build_walkthrough_prompt(run_dir: Path, state: dict, rid: str) -> str:
 
 def cmd_lock_script(args: argparse.Namespace) -> int:
     run_dir = Path(args.dir).resolve()
+    if err := ensure_run_initialized(run_dir):
+        return fail(err)
     rid = args.role
     try:
         data = read_json_input(args.json, args.file)
@@ -660,6 +728,8 @@ def cmd_lock_script(args: argparse.Namespace) -> int:
 
 def cmd_intent(args: argparse.Namespace) -> int:
     run_dir = Path(args.dir).resolve()
+    if err := ensure_run_initialized(run_dir):
+        return fail(err)
     rid = args.role
     if args.json is not None or args.file is not None:
         try:
@@ -711,6 +781,8 @@ def cmd_intent(args: argparse.Namespace) -> int:
 
 def cmd_observe(args: argparse.Namespace) -> int:
     run_dir = Path(args.dir).resolve()
+    if err := ensure_run_initialized(run_dir):
+        return fail(err)
     rid = args.role
 
     if args.json is not None or args.file is not None:
@@ -837,6 +909,8 @@ def cmd_observe(args: argparse.Namespace) -> int:
 
 def cmd_register_screen(args: argparse.Namespace) -> int:
     run_dir = Path(args.dir).resolve()
+    if err := ensure_run_initialized(run_dir):
+        return fail(err)
     rid = args.role
 
     if args.json is not None or args.file is not None:
@@ -936,7 +1010,10 @@ def validate_single_finding(
     screens_index: dict[str, dict],
 ) -> tuple[list[str], dict | None]:
     errs: list[str] = []
-    fid = str(item.get("id", "?")).strip() or "?"
+    raw_fid = str(item.get("id", "")).strip()
+    fid = raw_fid or "?"
+    if not raw_fid or not FINDING_ID_RE.match(raw_fid):
+        errs.append("missing or invalid 'id' (expected [A-Za-z0-9][A-Za-z0-9_-]{0,23}, e.g. 'F01')")
     if not str(item.get("title", "")).strip():
         errs.append("missing non-empty 'title'")
     sev = str(item.get("severity", "")).strip().lower()
@@ -1007,11 +1084,19 @@ def validate_single_finding(
 
     needs_dec = item.get("needs_owner_decision")
     dec_opts = item.get("decision_options")
+    co_vis = item.get("co_visibility_loss")
+    if co_vis is not None and not isinstance(co_vis, str):
+        errs.append("'co_visibility_loss' must be a string when provided")
+    co_vis_str = str(co_vis or "").strip()
     if needs_dec is not None and not isinstance(needs_dec, bool):
         errs.append("'needs_owner_decision' must be a boolean when provided")
     if needs_dec is False and action in {"hide_advanced", "exception_inline_cue"}:
         errs.append(
             f"{action} cannot set needs_owner_decision=false; folding/hiding existing UI or adding an exception cue requires an explicit owner decision fork"
+        )
+    if co_vis_str and needs_dec is not True:
+        errs.append(
+            "non-empty 'co_visibility_loss' requires needs_owner_decision=true; any change that splits, folds, or removes content previously visible together on one screen or scrollable page must be an explicit owner decision fork"
         )
     if needs_dec is True:
         if not str(item.get("decision_question", "")).strip():
@@ -1040,6 +1125,8 @@ def validate_single_finding(
 
 def cmd_check_findings(args: argparse.Namespace) -> int:
     run_dir = Path(args.dir).resolve()
+    if err := ensure_run_initialized(run_dir):
+        return fail(err)
     findings_path = Path(args.findings).resolve()
     try:
         payload = load_json(findings_path)
@@ -1077,6 +1164,25 @@ def cmd_check_findings(args: argparse.Namespace) -> int:
                         core_top_errors.append(f"attention_cards[{i}] must have 1 to 3 'after_top_focal_points'")
                     if not str(card.get("core_question", "")).strip():
                         core_top_errors.append(f"attention_cards[{i}] missing 'core_question'")
+                    raw_disps = card.get("dispositions")
+                    if raw_disps is not None:
+                        if not isinstance(raw_disps, list):
+                            optional_top_errors.append(f"attention_cards[{i}].dispositions must be a list when provided")
+                        else:
+                            known_fids_upper = {
+                                str(it.get("id", "")).strip().upper()
+                                for it in raw_findings
+                                if isinstance(it, dict) and str(it.get("id", "")).strip()
+                            }
+                            for di, disp in enumerate(raw_disps):
+                                if not isinstance(disp, dict):
+                                    optional_top_errors.append(f"attention_cards[{i}].dispositions[{di}] must be an object")
+                                    continue
+                                dfid = str(disp.get("finding_id", "")).strip()
+                                if dfid and dfid.upper() not in known_fids_upper:
+                                    optional_top_errors.append(
+                                        f"attention_cards[{i}].dispositions[{di}] references unknown finding_id {dfid!r}"
+                                    )
 
         blueprint_errors: list[str] = []
         blueprint = payload.get("redesign_blueprint")
@@ -1112,12 +1218,19 @@ def cmd_check_findings(args: argparse.Namespace) -> int:
         finding_errors: list[str] = []
         retry_screenshots: list[str] = []
         enriched_findings: list[dict] = []
+        seen_finding_ids: set[str] = set()
 
         for item in raw_findings:
             if not isinstance(item, dict):
                 finding_errors.append("finding entry must be an object")
                 continue
             errs, ev_rec = validate_single_finding(item, steps_idx, screens_idx)
+            raw_fid = str(item.get("id", "")).strip()
+            if raw_fid:
+                if raw_fid.upper() in seen_finding_ids:
+                    errs.append(f"{raw_fid}: duplicate finding id {raw_fid!r}")
+                else:
+                    seen_finding_ids.add(raw_fid.upper())
             copy_item = dict(item)
             if ev_rec and ev_rec.get("screenshot"):
                 copy_item["_resolved_screenshot"] = ev_rec["screenshot"]
@@ -1235,6 +1348,8 @@ def normalize_finding_for_decision(f: dict, lang: str) -> dict:
     if not one_line:
         one_line = shorten_plain(str(fc.get("fix_proposal", "")), 58 if zh else 96)
     fc["one_line_summary"] = one_line
+    co_vis_str = str(fc.get("co_visibility_loss") or "").strip()
+    fc["co_visibility_loss"] = co_vis_str
 
     if fc.get("unvalidated"):
         fc["is_fork"] = False
@@ -1244,7 +1359,9 @@ def normalize_finding_for_decision(f: dict, lang: str) -> dict:
 
     raw_opts = fc.get("decision_options")
     has_opts = isinstance(raw_opts, list) and len(raw_opts) >= 2
-    if isinstance(fc.get("needs_owner_decision"), bool):
+    if co_vis_str:
+        is_fork = True
+    elif isinstance(fc.get("needs_owner_decision"), bool):
         is_fork = bool(fc["needs_owner_decision"])
     else:
         is_fork = has_opts or fc.get("action_type") in {"hide_advanced", "exception_inline_cue"}
@@ -1270,6 +1387,9 @@ def normalize_finding_for_decision(f: dict, lang: str) -> dict:
                         "id": str(o.get("id", chr(65 + idx))).strip(),
                         "label": str(o.get("label", "")).strip(),
                         "recommended": bool(o.get("recommended")) if has_rec else (idx == 0),
+                        "fix_proposal": str(o.get("fix_proposal") or o.get("detail") or "").strip(),
+                        "replaces_or_demotes": str(o.get("replaces_or_demotes", "")).strip(),
+                        "keep_current": bool(o.get("keep_current", False)),
                     }
                 )
             fc["decision_options"] = norm_opts
@@ -1298,7 +1418,7 @@ def synthesize_blueprint(validated: dict, lang: str) -> dict:
     bp = validated.get("redesign_blueprint")
     if isinstance(bp, dict) and str(bp.get("headline", "")).strip() and isinstance(bp.get("before_after"), list):
         return bp
-    cards = validated.get("attention_cards", [])
+    cards = validated.get("attention_cards") or []
     rows = []
     for c in cards:
         if not isinstance(c, dict):
@@ -1333,9 +1453,9 @@ def build_report_markdown(run_dir: Path, state: dict, validated: dict) -> str:
     unval_findings = [f for f in raw_findings if f.get("unvalidated")]
     overrides = validated.get("audit_overrides", [])
     preserved = validated.get("preserved_good_designs", [])
-    cards = validated.get("attention_cards", [])
+    cards = validated.get("attention_cards") or []
     blueprint = synthesize_blueprint(validated, lang)
-    contradictions = [c for c in validated.get("fact_contradictions", []) if isinstance(c, dict)]
+    contradictions = [c for c in (validated.get("fact_contradictions") or []) if isinstance(c, dict)]
 
     lines: list[str] = []
     lines.append(f"# {state['title']} — {'黑盒认知走查报告' if zh else 'Black-Box Walkthrough Report'}")
@@ -1402,6 +1522,10 @@ def build_report_markdown(run_dir: Path, state: dict, validated: dict) -> str:
     else:
         for idx, f in enumerate(fork_findings, 1):
             lines.append(f"### {'拍板' if zh else 'Decision'} {idx} · `{f['id']}` {f['decision_question']}")
+            if f.get("co_visibility_loss"):
+                lines.append(
+                    f"- **{'同屏可见性代价' if zh else 'Co-visibility trade-off'}**: {f['co_visibility_loss']}"
+                )
             for opt in f.get("decision_options", []):
                 rec_tag = (" **（推荐，默认预选）**" if zh else " **(Recommended default)**") if opt.get("recommended") else ""
                 lines.append(f"- **Option {opt['id']}**: {opt['label']}{rec_tag}")
@@ -1484,6 +1608,8 @@ def build_report_markdown(run_dir: Path, state: dict, validated: dict) -> str:
         lines.append(f"- **{'用户遭遇' if zh else 'What the user experienced'}**: {f['what_user_experienced']}")
         lines.append(f"- **{'减法阶梯' if zh else 'Subtraction step'}**: **{act_label}**")
         lines.append(f"- **{'建议改法' if zh else 'Proposed fix'}**: {f['fix_proposal']}")
+        if f.get("co_visibility_loss"):
+            lines.append(f"- **{'同屏可见性代价' if zh else 'Co-visibility trade-off'}**: {f['co_visibility_loss']}")
         if f.get("replaces_or_demotes"):
             lines.append(f"- **{'首屏挤掉 / 降权项' if zh else 'Replaces / demotes'}**: {f['replaces_or_demotes']}")
         if f.get("exception_justification"):
@@ -1496,13 +1622,15 @@ def build_report_markdown(run_dir: Path, state: dict, validated: dict) -> str:
         lines.append(f"### {'4.4 改后注意力与减法去向卡' if zh else '4.4 Before/After Attention Cards'}")
         lines.append("")
         for card in cards:
+            if not isinstance(card, dict):
+                continue
             lines.append(f"#### {card.get('page', 'Screen')}")
             lines.append("")
             lines.append(f"- **{'本页唯一核心问题' if zh else 'Core question'}**: {card.get('core_question', '')}")
             lines.append(f"- **{'改后首屏前 3 视觉落点' if zh else 'After: top <=3 focal points'}**:")
-            for idx, fp in enumerate(card.get("after_top_focal_points", []), 1):
+            for idx, fp in enumerate((card.get("after_top_focal_points") or []), 1):
                 lines.append(f"  {idx}. {fp}")
-            disps = card.get("dispositions", [])
+            disps = [d for d in (card.get("dispositions") or []) if isinstance(d, dict)]
             if disps:
                 lines.append("")
                 lines.append("| 现有元素 | 去向动作 | 落点说明 |" if zh else "| Current element | Action | Destination |")
@@ -1524,6 +1652,8 @@ def build_report_markdown(run_dir: Path, state: dict, validated: dict) -> str:
 
 def cmd_build_report(args: argparse.Namespace) -> int:
     run_dir = Path(args.dir).resolve()
+    if err := ensure_run_initialized(run_dir):
+        return fail(err)
     state = load_json(run_dir / "state.json")
     val_path = run_dir / "audit" / "findings_validated.json"
     if not val_path.exists():
@@ -1552,7 +1682,7 @@ def cmd_build_report(args: argparse.Namespace) -> int:
     )
 
     blueprint = synthesize_blueprint(validated, state["lang"])
-    contradictions = [c for c in validated.get("fact_contradictions", []) if isinstance(c, dict)]
+    contradictions = [c for c in (validated.get("fact_contradictions") or []) if isinstance(c, dict)]
 
     report_payload = {
         "title": state["title"],
@@ -1602,6 +1732,8 @@ def cmd_build_report(args: argparse.Namespace) -> int:
 
 def cmd_audit_prompt(args: argparse.Namespace) -> int:
     run_dir = Path(args.dir).resolve()
+    if err := ensure_run_initialized(run_dir):
+        return fail(err)
     state = load_json(run_dir / "state.json")
     script_path = Path(__file__).resolve()
     skill_dir = script_path.parents[1]
@@ -1630,6 +1762,21 @@ def cmd_audit_prompt(args: argparse.Namespace) -> int:
     else:
         en_banned = [x for x in PATCH_PHRASES_BANNED if x.isascii()]
         banned_preview = ", ".join(repr(x) for x in en_banned)
+    style_ref = str(state.get("style_reference", "")).strip()
+    prot_areas = [str(x).strip() for x in (state.get("protected_areas") or []) if str(x).strip()]
+    covis_lines = format_co_visible_blocks(state.get("co_visible_blocks") or [], zh=False)
+    owner_guard_lines: list[str] = []
+    if style_ref:
+        owner_guard_lines.append(f"- Reference site / visual benchmark: {style_ref}")
+    if prot_areas:
+        owner_guard_lines.append("- Owner-liked areas (DO NOT break, replace, or restyle without an explicit owner fork): " + "; ".join(prot_areas))
+    if covis_lines:
+        owner_guard_lines.append("- Registered co-visible blocks on current pages (splitting or hiding any item below requires non-empty `co_visibility_loss` + `needs_owner_decision: true`):\n  " + "\n  ".join(covis_lines))
+    owner_guard_section = (
+        "\nOwner style reference & protected co-visible structure:\n" + "\n".join(owner_guard_lines) + "\n"
+        if owner_guard_lines
+        else ""
+    )
     prompt = (
         "You are the Stage 3 independent screenshot auditor for `ux-walkthrough`.\n"
         "NEVER read any target application source code, git history, or JS bundles (and do not waste turns reading walkthrough.py source).\n"
@@ -1641,6 +1788,7 @@ def cmd_audit_prompt(args: argparse.Namespace) -> int:
         f"Run state: {run_dir / 'state.json'}\n"
         "Completed role artifacts:\n"
         + "\n".join(role_lines)
+        + owner_guard_section
         + "\n\nTasks:\n"
         "1. Inspect the full-viewport PNG screenshots (all friction steps plus a sample of claimed 0-friction steps) "
         "against `trace.jsonl` to catch softened self-reports (`audit_overrides`).\n"
@@ -1649,8 +1797,9 @@ def cmd_audit_prompt(args: argparse.Namespace) -> int:
         "3. Prevent human cognitive overload by separating the **Decision Layer** from **Evidence Details**:\n"
         "   - Fill `redesign_blueprint` (`headline` + `before_after` rows) so a busy product owner grasps what the redesigned UI looks like in 15 seconds (plain words, zero F-IDs or academic terms).\n"
         "   - Extract cross-page/intra-page data mismatches into `fact_contradictions` (compact rows).\n"
-        "   - Give EVERY finding a jargon-free `one_line_summary` (`<=45` Chinese chars or `<=85` English chars).\n"
-        "   - Set `needs_owner_decision: true` ONLY on **genuine product-direction forks** (target **2 to 4 items**, max 5!) with a plain `decision_question` and 2–3 concrete `decision_options` (one marked `recommended: true`). Set `needs_owner_decision: false` on all obvious safety fixes, de-cluttering, layout fixes, and missing affordances so they enter the pre-selected fix bundle automatically. **Hard guardrail**: NEVER set `needs_owner_decision: false` on `hide_advanced` or `exception_inline_cue` (Gate 5 rejects it), and never silently fold or demote a live data-bound topology/flow diagram without an explicit owner decision fork.\n"
+        "   - Give EVERY finding a jargon-free `one_line_summary` (`<=45` Chinese chars or `<=85` English chars) and fill `co_visibility_loss` (if the change splits, tabs, folds, or removes content that was previously visible together on the same screen OR the same continuous scrollable page, state in 1 plain sentence what will no longer be seen together; use `\"\"` only when zero co-visible content is lost).\n"
+        "   - **Core co-visibility & fork rule**: NEVER hide a structural split inside the default-checked bundle! NEVER set `needs_owner_decision: false` on `hide_advanced`, `exception_inline_cue`, or any finding with non-empty `co_visibility_loss` (Gate 5 rejects `needs_owner_decision: false` on all three). Give each fork a plain `decision_question` and 2–3 concrete `decision_options` shaped `{\"id\": \"A\", \"label\": \"...\", \"fix_proposal\": \"Exact standalone implementation directive for this option\", \"recommended\": true}` (include one option that preserves co-visible flat comparison whenever splitting a data table/page). Set `needs_owner_decision: false` only on pure zero-loss fixes (broken axes/units, biased highlights, broken links, unsafe modal defaults, verbatim text noise removal).\n"
+        "   - Link every non-Keep row in `attention_cards[].dispositions[]` to its owning `\"finding_id\"` (and optional `\"option_id\"`) so unchosen options never leak into downstream prototype briefs.\n"
         "   - Anti-regression rules from production trials: (a) never demand a top banner announcing two unrelated subsystems in `locked_rules` are separate; (b) when merging pages into detail tabs (`combine`), strip repeated header/status cards from child tabs, fold hollow 1–2-field tabs into the main view, and link bidirectionally to canonical peer pages instead of cloning duplicate sub-tabs; (c) separate live runtime failures (red/amber row accent, sorted to top) from non-urgent version/metadata reminders (muted inline text).\n"
         f"   - Banned additive-patch phrases in non-delete/non-exception `fix_proposal`: {banned_preview}, etc.\n"
         f"4. Write `{findings_out}` matching this exact JSON schema ({multi_role_note}):\n"
@@ -1674,6 +1823,7 @@ def cmd_audit_prompt(args: argparse.Namespace) -> int:
         '      "one_line_summary": "Plain 1-sentence change summary without academic jargon",\n'
         '      "severity": "high|medium|low",\n'
         '      "needs_owner_decision": false,\n'
+        '      "co_visibility_loss": "",\n'
         '      "decision_question": "Required only when needs_owner_decision=true (omit or empty when false)",\n'
         '      "decision_options": [],\n'
         '      "role": "<role-id>",\n'
@@ -1697,7 +1847,7 @@ def cmd_audit_prompt(args: argparse.Namespace) -> int:
         '      "page": "Screen name",\n'
         '      "core_question": "Single core question this screen answers",\n'
         '      "after_top_focal_points": ["Focal 1", "Focal 2", "Focal 3"],\n'
-        '      "dispositions": [{"element": "...", "action": "Keep|Delete|Combine|Hide|Displace|Rearrange", "destination": "..."}]\n'
+        '      "dispositions": [{"element": "...", "action": "Keep|Delete|Combine|Hide|Displace|Rearrange", "destination": "...", "finding_id": "F01", "option_id": ""}]\n'
         "    }\n"
         "  ]\n"
         "}\n"
@@ -1736,6 +1886,14 @@ def extract_note_from_rest(rest: str, title: str, has_option: bool) -> str:
     for pref in ("批注:", "Note:", "note:"):
         if suffix.startswith(pref):
             return suffix[len(pref) :].strip()
+    suffix = re.sub(
+        r"(?:^|\s*\|\s*)(?:同屏可见性代价|Co-visibility trade-off)\s*:[^|]*",
+        "",
+        suffix,
+        flags=re.IGNORECASE,
+    ).strip()
+    if not suffix:
+        return ""
     if has_option and re.match(r"^(?:选|Option)\s+[A-Za-z0-9_-]+\s*:", suffix, re.IGNORECASE):
         if " | " in suffix:
             return suffix.split(" | ", 1)[1].strip()
@@ -1899,6 +2057,8 @@ def resolve_fork_option(f: dict, chosen_opt_id: str) -> tuple[dict | None, str |
 
 def cmd_prototype_brief(args: argparse.Namespace) -> int:
     run_dir = Path(args.dir).resolve()
+    if err := ensure_run_initialized(run_dir):
+        return fail(err)
     state = load_json(run_dir / "state.json")
     val_path = run_dir / "audit" / "findings_validated.json"
     if not val_path.exists():
@@ -1923,9 +2083,9 @@ def cmd_prototype_brief(args: argparse.Namespace) -> int:
         return fail("--option entries must use FINDING_ID:OPT format (e.g. F01:B)")
     reject_ids = parse_id_list(args.reject)
 
-    overlap = sorted((set(accept_ids) | set(include_unval_ids)) & set(reject_ids))
+    overlap = sorted((set(accept_ids) | set(include_unval_ids) | set(cli_opt_ids)) & set(reject_ids))
     if overlap:
-        return fail(f"finding IDs cannot appear in both accept/include-unvalidated and --reject: {', '.join(overlap)}")
+        return fail(f"finding IDs cannot appear in both accept/option/include-unvalidated and --reject: {', '.join(overlap)}")
     all_cli_ids = set(accept_ids) | set(include_unval_ids) | set(cli_opt_ids) | set(reject_ids)
     unknown = sorted(all_cli_ids - known_ids)
     if unknown:
@@ -1971,8 +2131,7 @@ def cmd_prototype_brief(args: argparse.Namespace) -> int:
     for fid, opt in accept_opts.items():
         option_map[fid] = opt
     for fid, opt in cli_opts.items():
-        if status_map.get(fid) != "reject":
-            status_map[fid] = "accept"
+        status_map[fid] = "accept"
         option_map[fid] = opt
     for fid in reject_ids:
         status_map[fid] = "reject"
@@ -2091,14 +2250,23 @@ def cmd_prototype_brief(args: argparse.Namespace) -> int:
                 lines.append(
                     f"- **{'拍板选项（最高优先级执行口径）' if zh else 'Selected option (authoritative directive)'}**: **{opt_desc}**{default_suffix}"
                 )
+            is_rec_choice = bool((chosen_opt_obj or {}).get("recommended"))
+            opt_fix = str((chosen_opt_obj or {}).get("fix_proposal") or (chosen_opt_obj or {}).get("detail") or "").strip()
+            opt_replaces = str((chosen_opt_obj or {}).get("replaces_or_demotes", "")).strip()
             if chosen_opt_obj and chosen_opt_obj.get("keep_current"):
                 lines.append(
                     f"- **{'落地方案' if zh else 'Proposed fix'}**: "
                     + (
-                        f"按所选 Option {chosen_opt_id} 保留当前同屏呈现方式，不执行原收纳/拆分提议（原提议留档：{f.get('fix_proposal', '')}）"
+                        f"按所选 Option {chosen_opt_id} 保留当前同屏呈现方式，不执行原收纳/拆分提议"
                         if zh
-                        else f"Honor Option {chosen_opt_id} by keeping the current on-screen layout unchanged; do NOT apply the original hiding/splitting proposal ({f.get('fix_proposal', '')})"
+                        else f"Honor Option {chosen_opt_id} by keeping the current on-screen layout unchanged; do NOT apply the original hiding/splitting proposal"
                     )
+                )
+            elif chosen_opt_obj and opt_fix:
+                lines.append(f"- **{'落地方案' if zh else 'Proposed fix'}**: {opt_fix}")
+            elif chosen_opt_obj and not is_rec_choice:
+                lines.append(
+                    f"- **{'落地方案' if zh else 'Proposed fix'}**: {str(chosen_opt_obj.get('label', '')).strip()}"
                 )
             elif chosen_opt_id:
                 lines.append(
@@ -2106,8 +2274,19 @@ def cmd_prototype_brief(args: argparse.Namespace) -> int:
                 )
             else:
                 lines.append(f"- **{'落地方案' if zh else 'Proposed fix'}**: {f.get('fix_proposal', '')}")
-            if f.get("replaces_or_demotes") and not (chosen_opt_obj and chosen_opt_obj.get("keep_current")):
-                lines.append(f"- **{'首屏挤掉 / 降权项' if zh else 'Replaces / demotes'}**: {f['replaces_or_demotes']}")
+
+            effective_replaces = ""
+            if chosen_opt_obj:
+                if not chosen_opt_obj.get("keep_current"):
+                    effective_replaces = opt_replaces or (str(f.get("replaces_or_demotes", "")).strip() if is_rec_choice else "")
+            else:
+                effective_replaces = str(f.get("replaces_or_demotes", "")).strip()
+            if effective_replaces:
+                lines.append(f"- **{'首屏挤掉 / 降权项' if zh else 'Replaces / demotes'}**: {effective_replaces}")
+            if f.get("co_visibility_loss") and not (chosen_opt_obj and chosen_opt_obj.get("keep_current")):
+                lines.append(
+                    f"- **{'已确认的同屏可见性取舍' if zh else 'Approved co-visibility trade-off'}**: {f['co_visibility_loss']}"
+                )
             if f.get("honesty_tag"):
                 lines.append(f"- **{'黑盒诚实标注' if zh else 'Honesty tag'}**: {f['honesty_tag']}")
             if notes_map.get(fid):
@@ -2130,7 +2309,7 @@ def cmd_prototype_brief(args: argparse.Namespace) -> int:
             lines.append(f"- **[{tag}] {fid}**: {f.get('title', '')}")
         lines.append("")
 
-    raw_contradictions = [c for c in validated.get("fact_contradictions", []) if isinstance(c, dict)]
+    raw_contradictions = [c for c in (validated.get("fact_contradictions") or []) if isinstance(c, dict)]
     if raw_contradictions or fact_clarifications:
         lines.append(
             f"## {'数据口径与界面矛盾核对' if zh else 'Data Source Clarifications & Surface Fact Contradictions'}"
@@ -2173,28 +2352,72 @@ def cmd_prototype_brief(args: argparse.Namespace) -> int:
     lines.append("")
 
     locked = state.get("locked_rules", [])
-    if locked:
-        lines.append(f"## 4. {'团队锁定业务规则（原型必须如实表达）' if zh else 'Team-Locked Business Rules (Must Honor)'}")
+    style_ref = str(state.get("style_reference", "")).strip()
+    prot_areas = [str(x).strip() for x in (state.get("protected_areas") or []) if str(x).strip()]
+    covis_lines = format_co_visible_blocks(state.get("co_visible_blocks") or [], zh=zh)
+    if locked or style_ref or prot_areas or covis_lines:
+        lines.append(
+            f"## 4. {'团队锁定规则、对标参考站与勿动共视结构（原型必须如实保留）' if zh else 'Team-Locked Rules, Style Reference & Protected Co-Visible Structure'}"
+        )
         lines.append("")
+        if style_ref:
+            lines.append(f"- **{'对标参考站 / 视觉基调' if zh else 'Reference site / style'}**: {style_ref}")
+        for area in prot_areas:
+            lines.append(f"- **{'用户明确要求保留（勿动）' if zh else 'Owner-protected area (do not touch)'}**: {area}")
         for rule in locked:
             lines.append(f"- {rule}")
+        if covis_lines:
+            lines.append(
+                f"- **{'已登记的同屏 / 同页连续平铺区块（未获采纳分叉授权严禁拆分或丢弃）' if zh else 'Registered co-visible blocks (never split or drop unless explicitly approved above)'}**:"
+            )
+            for cl in covis_lines:
+                lines.append(f"  {cl}")
         lines.append("")
 
-    cards = validated.get("attention_cards", [])
+    accepted_id_upper = {str(f["id"]).upper(): str(f["id"]) for f in accepted}
+    chosen_opt_objs: dict[str, dict | None] = {}
+    for f in accepted:
+        fid = str(f["id"])
+        if fid in option_map:
+            chosen_opt_objs[fid], _ = resolve_fork_option(f, option_map[fid])
+        else:
+            chosen_opt_objs[fid] = None
+
+    def _disposition_allowed(d: dict) -> bool:
+        act = str(d.get("action", "")).strip().lower()
+        raw_dfid = str(d.get("finding_id", "")).strip()
+        dopt = str(d.get("option_id", "")).strip()
+        if not raw_dfid:
+            return act in {"keep", "保留"}
+        canonical_fid = accepted_id_upper.get(raw_dfid.upper())
+        if not canonical_fid:
+            return False
+        cobj = chosen_opt_objs.get(canonical_fid)
+        if cobj and cobj.get("keep_current"):
+            return act in {"keep", "保留"}
+        if dopt:
+            return option_map.get(canonical_fid, "").upper() == dopt.upper()
+        if cobj is not None and not bool(cobj.get("recommended")):
+            return False
+        return True
+
+    cards = validated.get("attention_cards") or []
     if cards:
         lines.append(f"## 5. {'改后注意力预算（首屏落点 <= 3）' if zh else 'Target Attention Budget (<= 3 Primary Focal Points)'}")
         lines.append("")
         for card in cards:
+            if not isinstance(card, dict):
+                continue
             lines.append(f"### {card.get('page', 'Screen')}")
             lines.append(f"- **{'唯一核心问题' if zh else 'Core question'}**: {card.get('core_question', '')}")
             for idx, fp in enumerate(card.get("after_top_focal_points", []), 1):
                 lines.append(f"  {idx}. {fp}")
-            disps = card.get("dispositions", [])
-            if disps:
+            raw_disps = [d for d in (card.get("dispositions") or []) if isinstance(d, dict) and _disposition_allowed(d)]
+            if raw_disps:
                 lines.append("")
                 lines.append("| 现有元素 | 去向动作 | 落点说明 |" if zh else "| Current element | Action | Destination |")
                 lines.append("|:---|:---|:---|")
-                for d in disps:
+                for d in raw_disps:
                     lines.append(f"| {md_cell(d.get('element', ''))} | {md_cell(d.get('action', ''))} | {md_cell(d.get('destination', ''))} |")
             lines.append("")
 
@@ -2220,21 +2443,21 @@ def cmd_prototype_brief(args: argparse.Namespace) -> int:
     if zh:
         lines.extend(
             [
-                f"- 写成单个零外部依赖、可直接 `file://` 打开的离线 HTML 文件：`{proto_target}`，绝不修改被测应用源码。",
-                "- 用走查截图中真实可见的业务术语与脱敏样例数据（禁止 lorem ipsum，禁止写入真实密钥或隐私数据）。",
+                f"- 以浏览器中已渲染的真实页面 DOM 与生效样式表为底稿构建独立离线 HTML：`{proto_target}`（绝不修改被测应用仓库源码，绝不脱离原页从空白手写一套新看板皮肤）。",
+                "- 原页已渲染的真实业务术语、表头指标与全部数值必须逐字保真（严禁编造、四舍五入或替换任何表格/图表真实数字，禁止 lorem ipsum，禁止写入真实密钥或隐私数据）。",
                 "- 核心路径必须真可点：筛选/切换、低频配置折叠展开、抽屉/弹窗与安全默认值，且不把已审掉的说明文字墙或 tooltip 补丁重新塞回首屏。",
                 "- 顶部放一条可收起的极简原型预览栏：提供关键状态切换（如正常 / 异常 / 空态）、可展开的「本次改了什么（`F01`, `F02`...）」对照抽屉，以及返回 `./report.html` 的链接。",
-                f"- 写完后在 `1440x900` 视口下打开截 `{preview_target}` 并亲自看图检查，确认无溢出、无遮挡、首屏核心落点清晰后再交付用户。",
+                f"- 写完后在 `1440x900` 视口下打开截 `{preview_target}`，用 `snapshot-script` 与 `reconcile-prototype` 完成改前改后区块、数值与新增零件对账，并亲自看图检查无误后再交付用户。",
             ]
         )
     else:
         lines.extend(
             [
-                f"- Write one self-contained, zero-dependency offline HTML file at `{proto_target}` (opens cleanly over `file://`; never edit target repository code).",
-                "- Use realistic sanitized domain terminology and representative data observed in the walkthrough screenshots (no lorem ipsum, no real secrets or PII).",
+                f"- Build `{proto_target}` using the live browser's already-rendered DOM and active CSS rules as your substrate (opens cleanly over `file://`; never edit target repository code and never rewrite a generic dashboard skin from a blank file).",
+                "- Preserve all rendered domain labels, table headers, and numeric values verbatim from the baseline page (never invent, round, or substitute real table/chart numbers; no lorem ipsum, no real secrets or PII).",
                 "- Make the core workflow genuinely clickable: tabs/filters, progressive-disclosure drawers/expanders for low-frequency controls, and safe defaults—without reintroducing patch paragraphs or tooltip walls.",
                 "- Add a slim, collapsible top Prototype Preview Bar with key state switches (e.g., Normal / Anomaly / Empty), a 'Changes Applied' drawer mapping each accepted finding ID (`F01`, `F02`, ...) to its UI change, and a link back to `./report.html`.",
-                f"- Open `file://{proto_target}` at `1440x900`, capture `{preview_target}`, and inspect the screenshot directly to fix any overflow, clipping, or focal-point clutter before presenting to the user.",
+                f"- Open `file://{proto_target}` at `1440x900`, capture `{preview_target}`, run `snapshot-script` + `reconcile-prototype` to verify zero unapproved section drops or number mutations, and inspect the screenshot before presenting to the user.",
             ]
         )
     lines.append("")
@@ -2243,9 +2466,29 @@ def cmd_prototype_brief(args: argparse.Namespace) -> int:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text("\n".join(lines), encoding="utf-8")
 
+    approved_covis = {
+        str(f["id"]): str(f.get("co_visibility_loss", "")).strip()
+        for f in accepted
+        if str(f.get("co_visibility_loss", "")).strip()
+        and not ((chosen_opt_objs.get(str(f["id"])) or {}).get("keep_current"))
+    }
+    contract_payload = {
+        "created_at": now_iso(),
+        "report_only": report_only,
+        "build_prototype": not report_only,
+        "accepted_ids": [str(f["id"]) for f in accepted],
+        "rejected_ids": [str(f["id"]) for f in rejected],
+        "undecided_ids": [str(f["id"]) for f in undecided],
+        "selected_options": {str(f["id"]): option_map[str(f["id"])] for f in accepted if str(f["id"]) in option_map},
+        "approved_co_visibility_losses": approved_covis,
+        "clarified_fact_topics": [c["topic"] for c in fact_clarifications],
+    }
+    save_json(run_dir / "prototype_contract.json", contract_payload)
+
     with state_lock(run_dir):
         latest_state = load_json(run_dir / "state.json")
         latest_state["prototype_brief"] = str(out_path)
+        latest_state["prototype_reconciled"] = False
         save_json(run_dir / "state.json", latest_state)
 
     print(
@@ -2269,8 +2512,448 @@ def cmd_prototype_brief(args: argparse.Namespace) -> int:
     return 0
 
 
+SNAPSHOT_EXTRACTOR_JS = """(() => {
+  const IGNORE_SEL = '.proto-bar, .proto-drawer, .proto-reopen, [data-proto-ignore]';
+  const ignored = el => Boolean(el && el.closest && el.closest(IGNORE_SEL));
+  const visible = el => {
+    if (!el || ignored(el)) return false;
+    const st = window.getComputedStyle(el);
+    if (!st || st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity || '1') === 0) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  };
+  const clean = s => String(s || '').replace(/\\s+/g, ' ').trim();
+  const nums = s => (String(s || '').match(/-?\\d+(?:\\.\\d+)?/g) || []);
+
+  const sections = [];
+  document.querySelectorAll('h1, h2, h3').forEach(h => {
+    if (!visible(h)) return;
+    const txt = clean(h.innerText || h.textContent);
+    if (!txt) return;
+    const r = h.getBoundingClientRect();
+    sections.push({
+      heading: txt,
+      level: h.tagName.toLowerCase(),
+      above_fold: r.top < (window.innerHeight || 900)
+    });
+  });
+
+  const nearestHeading = el => {
+    const cap = el.querySelector('caption');
+    if (cap && clean(cap.textContent)) return clean(cap.textContent);
+    let cur = el;
+    while (cur && cur !== document.body) {
+      let prev = cur.previousElementSibling;
+      while (prev) {
+        if (/^H[1-4]$/.test(prev.tagName) && clean(prev.textContent)) return clean(prev.textContent);
+        const innerH = prev.querySelector && prev.querySelector('h1, h2, h3, h4');
+        if (innerH && clean(innerH.textContent)) return clean(innerH.textContent);
+        prev = prev.previousElementSibling;
+      }
+      cur = cur.parentElement;
+    }
+    return 'Table';
+  };
+
+  const tables = [];
+  document.querySelectorAll('table').forEach((tbl, tidx) => {
+    if (!visible(tbl)) return;
+    const rawTheadCells = Array.from(tbl.querySelectorAll('thead th, thead td')).map((c, idx) => clean(c.innerText || c.textContent) || ('col_' + idx));
+    let headers = rawTheadCells.some(h => !/^col_\d+$/.test(h)) ? rawTheadCells : [];
+    const bodyRows = Array.from(tbl.querySelectorAll('tbody tr'));
+    const allRows = bodyRows.length
+      ? bodyRows
+      : Array.from(tbl.querySelectorAll('tr')).filter(tr => !(tr.closest && tr.closest('thead, tfoot')));
+    let startIdx = 0;
+    if (!headers.length && allRows.length) {
+      const firstTds = Array.from(allRows[0].querySelectorAll('td'));
+      const firstThs = Array.from(allRows[0].querySelectorAll('th')).map((c, idx) => clean(c.innerText || c.textContent) || ('col_' + idx));
+      if (!firstTds.length && firstThs.some(h => !/^col_\d+$/.test(h))) {
+        headers = firstThs;
+        startIdx = 1;
+      }
+    }
+    const rowsObj = {};
+    for (let i = startIdx; i < allRows.length; i++) {
+      const tr = allRows[i];
+      if (!visible(tr)) continue;
+      const cells = Array.from(tr.querySelectorAll('th, td')).map(c => clean(c.innerText || c.textContent));
+      if (!cells.length || !cells[0]) continue;
+      const rKey = cells[0];
+      const cellMap = {};
+      for (let c = 1; c < cells.length; c++) {
+        const colName = headers[c] || ('col_' + c);
+        cellMap[colName] = nums(cells[c]);
+      }
+      rowsObj[rKey] = cellMap;
+    }
+    tables.push({
+      caption_or_heading: nearestHeading(tbl) || ('Table ' + (tidx + 1)),
+      headers,
+      rows: rowsObj
+    });
+  });
+
+  const countVisible = sel => Array.from(document.querySelectorAll(sel)).filter(visible).length;
+  const chrome_counts = {
+    buttons: countVisible('button, a[role="button"], input[type="button"], input[type="submit"]'),
+    tabs_or_segments: countVisible('[role="tab"], .tab, .seg button, [data-tab]'),
+    pills_or_badges: countVisible('.pill, .badge, .tag, .chip, [class*="badge"], [class*="pill"]'),
+    drawers_or_details: countVisible('details, [role="dialog"], .drawer')
+  };
+
+  const bodySt = window.getComputedStyle(document.body);
+  const h1El = Array.from(document.querySelectorAll('h1, h2')).find(visible);
+  const hSt = h1El ? window.getComputedStyle(h1El) : bodySt;
+  const radiiSet = new Set();
+  const shadowSet = new Set();
+  Array.from(document.querySelectorAll('section, article, .card, [class*="card"], table')).filter(visible).slice(0, 30).forEach(c => {
+    const cs = window.getComputedStyle(c);
+    if (cs.borderRadius && cs.borderRadius !== '0px') radiiSet.add(cs.borderRadius);
+    if (cs.boxShadow && cs.boxShadow !== 'none') shadowSet.add(cs.boxShadow);
+  });
+
+  const unverifiable_regions = [];
+  const canvasCnt = countVisible('canvas');
+  if (canvasCnt > 0) {
+    unverifiable_regions.push({kind: 'canvas', count: canvasCnt, note: 'Canvas pixels cannot be DOM-diffed; verify visually'});
+  }
+  const virtCnt = countVisible('[aria-rowcount], [data-virtualized], .ReactVirtualized__Grid');
+  if (virtCnt > 0) {
+    unverifiable_regions.push({kind: 'virtual_list', count: virtCnt, note: 'Virtualized rows may omit off-screen cells'});
+  }
+
+  return {
+    schema_version: 1,
+    url: window.location.href,
+    captured_at: new Date().toISOString(),
+    viewport: {width: window.innerWidth || 1440, height: window.innerHeight || 900},
+    sections,
+    tables,
+    chrome_counts,
+    style_tokens: {
+      body_bg: bodySt ? bodySt.backgroundColor : '',
+      heading_font: hSt ? hSt.fontFamily : '',
+      card_radii: Array.from(radiiSet).sort(),
+      card_shadows: Array.from(shadowSet).sort()
+    },
+    unverifiable_regions
+  };
+})()
+"""
+
+
+def cmd_snapshot_script(args: argparse.Namespace) -> int:
+    js = SNAPSHOT_EXTRACTOR_JS
+    if args.include_dom_export:
+        js = (
+            "(() => {\n"
+            "  const snap = " + SNAPSHOT_EXTRACTOR_JS.strip() + ";\n"
+            "  let cssText = '';\n"
+            "  Array.from(document.styleSheets || []).forEach(sheet => {\n"
+            "    try { Array.from(sheet.cssRules || []).forEach(r => { cssText += r.cssText + '\\n'; }); } catch (_) {}\n"
+            "  });\n"
+            "  snap.inlined_css = cssText;\n"
+            "  snap.body_html = document.body ? document.body.innerHTML : '';\n"
+            "  return snap;\n"
+            "})()\n"
+        )
+    if args.out:
+        out_p = Path(args.out).expanduser().resolve()
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_text(js, encoding="utf-8")
+        print(json.dumps({"ok": True, "snapshot_script": str(out_p)}, ensure_ascii=False))
+    else:
+        sys.stdout.write(js)
+    return 0
+
+
+def _norm_label(text: object) -> str:
+    return re.sub(r"\s+", " ", str(text or "")).strip().lower()
+
+
+def _core_label(text: object) -> str:
+    s = _norm_label(text)
+    for sep in (" (", "（", " · ", " — ", " - ", ":", "：", "\n"):
+        if sep in s:
+            head = s.split(sep, 1)[0].strip()
+            if len(head) >= 2:
+                s = head
+                break
+    return re.sub(r"\s*=#?\d+.*$", "", s).strip()
+
+
+def _extract_nums(val: object) -> list[str]:
+    if isinstance(val, list):
+        out: list[str] = []
+        for item in val:
+            out.extend(re.findall(r"-?\d+(?:\.\d+)?", str(item)))
+        return out
+    return re.findall(r"-?\d+(?:\.\d+)?", str(val or ""))
+
+
+def _covered_by_approved_loss(label: str, approved_losses: dict[str, str]) -> str | None:
+    nl = _norm_label(label)
+    cl = _core_label(label)
+    for fid, loss_text in approved_losses.items():
+        low_loss = _norm_label(loss_text)
+        if (nl and nl in low_loss) or (cl and len(cl) >= 2 and cl in low_loss):
+            return fid
+    return None
+
+
+def _topic_clarified(candidates: list[str], clarified_topics: list[str]) -> bool:
+    norm_topics = [_norm_label(t) for t in clarified_topics if _norm_label(t)]
+    if not norm_topics:
+        return False
+    for cand in candidates:
+        nc = _norm_label(cand)
+        cc = _core_label(cand)
+        for nt in norm_topics:
+            if (nc and (nc in nt or nt in nc)) or (cc and len(cc) >= 2 and cc in nt):
+                return True
+    return False
+
+
+def cmd_reconcile_prototype(args: argparse.Namespace) -> int:
+    run_dir = Path(args.dir).resolve()
+    if err := ensure_run_initialized(run_dir):
+        return fail(err)
+    contract_path = run_dir / "prototype_contract.json"
+    if not contract_path.is_file():
+        return fail("prototype_contract.json not found; run prototype-brief before reconcile-prototype.")
+    contract = load_json(contract_path)
+    if not isinstance(contract, dict):
+        return fail("invalid prototype_contract.json")
+
+    out_path = Path(args.out).expanduser().resolve() if args.out else (run_dir / "reconcile_report.json")
+
+    if args.screenshot_pack_only:
+        report = {
+            "ok": True,
+            "verdict": "unverifiable_screenshot_pack",
+            "needs_visual_signoff": True,
+            "unapproved_dropped_sections": [],
+            "approved_dropped_sections": [],
+            "unapproved_dropped_columns": [],
+            "mutated_numbers": [],
+            "chrome_drift": {},
+            "style_drift": {},
+            "unverifiable_regions": [
+                {"kind": "screenshot_pack", "note": "No live DOM baseline in screenshot-pack mode; verify before/after PNGs visually"}
+            ],
+        }
+        save_json(out_path, report)
+        with state_lock(run_dir):
+            st = load_json(run_dir / "state.json")
+            st["prototype_reconciled"] = True
+            st["prototype_reconcile_report"] = str(out_path)
+            save_json(run_dir / "state.json", st)
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0
+
+    if not args.before or not args.after:
+        return fail("reconcile-prototype requires --before <baseline.json> and --after <prototype.json> (or --screenshot-pack-only).")
+    before_p = Path(args.before).expanduser().resolve()
+    after_p = Path(args.after).expanduser().resolve()
+    if not before_p.is_file():
+        return fail(f"before snapshot not found: {before_p}")
+    if not after_p.is_file():
+        return fail(f"after snapshot not found: {after_p}")
+    try:
+        before = load_json(before_p)
+        after = load_json(after_p)
+    except Exception as exc:
+        return fail(f"failed to parse snapshot JSON: {exc}")
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        return fail("before and after snapshots must be JSON objects.")
+
+    approved_losses: dict[str, str] = dict(contract.get("approved_co_visibility_losses") or {})
+    clarified_topics: list[str] = list(contract.get("clarified_fact_topics") or [])
+
+    # 1. Section co-visibility check
+    after_sec_norms = [_norm_label(s.get("heading", "")) for s in (after.get("sections") or []) if isinstance(s, dict)]
+    after_sec_cores = [_core_label(s.get("heading", "")) for s in (after.get("sections") or []) if isinstance(s, dict)]
+
+    unapproved_dropped_sections: list[str] = []
+    approved_dropped_sections: list[dict[str, str]] = []
+    for sec in before.get("sections") or []:
+        if not isinstance(sec, dict):
+            continue
+        h = str(sec.get("heading", "")).strip()
+        if not h:
+            continue
+        nh = _norm_label(h)
+        ch = _core_label(h)
+        matched = any(
+            nh == anh or (ch and len(ch) >= 2 and (ch == ach or ch in anh))
+            for anh, ach in zip(after_sec_norms, after_sec_cores)
+        )
+        if not matched:
+            owner_fid = _covered_by_approved_loss(h, approved_losses)
+            if owner_fid:
+                approved_dropped_sections.append({"heading": h, "approved_by": owner_fid})
+            else:
+                unapproved_dropped_sections.append(h)
+
+    # 2. Table columns & cell numbers check
+    after_tables = [t for t in (after.get("tables") or []) if isinstance(t, dict)]
+    used_after_idx: set[int] = set()
+    unapproved_dropped_columns: list[dict[str, str]] = []
+    mutated_numbers: list[dict[str, object]] = []
+
+    for bt in before.get("tables") or []:
+        if not isinstance(bt, dict):
+            continue
+        b_name = str(bt.get("caption_or_heading", "Table")).strip() or "Table"
+        bn = _norm_label(b_name)
+        bc = _core_label(b_name)
+        b_rows = bt.get("rows") if isinstance(bt.get("rows"), dict) else {}
+        b_row_cores = {_core_label(k): k for k in b_rows.keys() if _core_label(k)}
+
+        match_idx: int | None = None
+        for idx, at in enumerate(after_tables):
+            if idx in used_after_idx:
+                continue
+            a_name = str(at.get("caption_or_heading", "")).strip()
+            an = _norm_label(a_name)
+            ac = _core_label(a_name)
+            if (bn and an and (bn == an or bn in an or an in bn)) or (bc and len(bc) >= 3 and bc == ac):
+                match_idx = idx
+                break
+            a_rows = at.get("rows") if isinstance(at.get("rows"), dict) else {}
+            a_row_cores = {_core_label(k) for k in a_rows.keys() if _core_label(k)}
+            if b_row_cores and len(set(b_row_cores.keys()) & a_row_cores) >= max(1, len(b_row_cores) // 2):
+                match_idx = idx
+                break
+
+        if match_idx is None:
+            if b_rows:
+                if not _covered_by_approved_loss(b_name, approved_losses):
+                    if b_name not in unapproved_dropped_sections:
+                        unapproved_dropped_sections.append(f"[Table] {b_name}")
+            continue
+
+        used_after_idx.add(match_idx)
+        at = after_tables[match_idx]
+        raw_b_headers = [str(x).strip() for x in (bt.get("headers") or [])]
+        a_headers = [str(x).strip() for x in (at.get("headers") or []) if str(x).strip() and not re.fullmatch(r"col_\d+", str(x).strip())]
+        a_header_map: dict[str, str] = {}
+        for ah in a_headers:
+            a_header_map[_norm_label(ah)] = ah
+            a_header_map.setdefault(_core_label(ah), ah)
+
+        matched_cols: list[tuple[str, str]] = []
+        data_b_headers = raw_b_headers[1:] if len(raw_b_headers) > 1 else raw_b_headers
+        for bh in data_b_headers:
+            if not bh or re.fullmatch(r"col_\d+", bh):
+                continue
+            nbh = _norm_label(bh)
+            cbh = _core_label(bh)
+            ah_match = a_header_map.get(nbh) or (a_header_map.get(cbh) if len(cbh) >= 2 else None)
+            if ah_match is None:
+                if not _covered_by_approved_loss(bh, approved_losses) and not _covered_by_approved_loss(b_name, approved_losses):
+                    unapproved_dropped_columns.append({"table": b_name, "column": bh})
+            else:
+                matched_cols.append((bh, ah_match))
+
+        a_rows = at.get("rows") if isinstance(at.get("rows"), dict) else {}
+        a_row_lookup: dict[str, tuple[str, dict]] = {}
+        for ark, aval in a_rows.items():
+            if isinstance(aval, dict):
+                a_row_lookup[_norm_label(ark)] = (ark, aval)
+                a_row_lookup.setdefault(_core_label(ark), (ark, aval))
+
+        for brk, bcells in b_rows.items():
+            if not isinstance(bcells, dict):
+                continue
+            a_hit = a_row_lookup.get(_norm_label(brk)) or a_row_lookup.get(_core_label(brk))
+            if a_hit is None:
+                continue
+            _, acells = a_hit
+            for bh, ah in matched_cols:
+                if bh not in bcells or ah not in acells:
+                    continue
+                b_nums = _extract_nums(bcells[bh])
+                a_nums = _extract_nums(acells[ah])
+                if b_nums and b_nums != a_nums:
+                    if not _topic_clarified([b_name, brk, bh], clarified_topics):
+                        mutated_numbers.append(
+                            {
+                                "table": b_name,
+                                "row": brk,
+                                "column": bh,
+                                "before": b_nums,
+                                "after": a_nums,
+                            }
+                        )
+
+    # 3. Chrome & style drift (advisory -> triggers mandatory visual sign-off)
+    b_chrome = before.get("chrome_counts") if isinstance(before.get("chrome_counts"), dict) else {}
+    a_chrome = after.get("chrome_counts") if isinstance(after.get("chrome_counts"), dict) else {}
+    chrome_drift: dict[str, int] = {}
+    for k in ("buttons", "tabs_or_segments", "pills_or_badges", "drawers_or_details"):
+        delta = int(a_chrome.get(k, 0) or 0) - int(b_chrome.get(k, 0) or 0)
+        if delta > 0:
+            chrome_drift[k] = delta
+
+    b_style = before.get("style_tokens") if isinstance(before.get("style_tokens"), dict) else {}
+    a_style = after.get("style_tokens") if isinstance(after.get("style_tokens"), dict) else {}
+    style_drift: dict[str, object] = {}
+    if b_style.get("body_bg") and a_style.get("body_bg") and _norm_label(b_style["body_bg"]) != _norm_label(a_style["body_bg"]):
+        style_drift["body_bg"] = {"before": b_style["body_bg"], "after": a_style["body_bg"]}
+    b_font_primary = _norm_label(str(b_style.get("heading_font", "")).split(",")[0]).strip("\"'")
+    a_font_primary = _norm_label(str(a_style.get("heading_font", "")).split(",")[0]).strip("\"'")
+    if b_font_primary and a_font_primary and b_font_primary != a_font_primary:
+        style_drift["heading_font"] = {"before": b_style.get("heading_font"), "after": a_style.get("heading_font")}
+    new_radii = sorted(set(str(x) for x in (a_style.get("card_radii") or [])) - set(str(x) for x in (b_style.get("card_radii") or [])))
+    if new_radii:
+        style_drift["added_card_radii"] = new_radii
+    b_shadows = {str(x) for x in (b_style.get("card_shadows") or []) if str(x).lower() != "none"}
+    a_shadows = {str(x) for x in (a_style.get("card_shadows") or []) if str(x).lower() != "none"}
+    new_shadows = sorted(a_shadows - b_shadows)
+    if new_shadows:
+        style_drift["added_card_shadows"] = new_shadows
+
+    unverifiable: list[dict] = []
+    seen_unver: set[tuple[str, str]] = set()
+    for reg in list(before.get("unverifiable_regions") or []) + list(after.get("unverifiable_regions") or []):
+        if isinstance(reg, dict):
+            sig = (str(reg.get("kind", "")), str(reg.get("note", "")))
+            if sig not in seen_unver:
+                seen_unver.add(sig)
+                unverifiable.append(reg)
+    hard_blocked = bool(unapproved_dropped_sections or unapproved_dropped_columns or mutated_numbers)
+    needs_signoff = bool(hard_blocked or chrome_drift or style_drift or unverifiable)
+
+    report = {
+        "ok": not hard_blocked,
+        "verdict": "blocked" if hard_blocked else ("pass_needs_visual_signoff" if needs_signoff else "pass"),
+        "needs_visual_signoff": needs_signoff,
+        "reconcile_report": str(out_path),
+        "unapproved_dropped_sections": unapproved_dropped_sections,
+        "approved_dropped_sections": approved_dropped_sections,
+        "unapproved_dropped_columns": unapproved_dropped_columns,
+        "mutated_numbers": mutated_numbers,
+        "chrome_drift": chrome_drift,
+        "style_drift": style_drift,
+        "unverifiable_regions": unverifiable,
+    }
+    save_json(out_path, report)
+    with state_lock(run_dir):
+        st = load_json(run_dir / "state.json")
+        st["prototype_reconciled"] = not hard_blocked
+        st["prototype_reconcile_report"] = str(out_path)
+        save_json(run_dir / "state.json", st)
+
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 1 if hard_blocked else 0
+
+
 def cmd_status(args: argparse.Namespace) -> int:
     run_dir = Path(args.dir).resolve()
+    if err := ensure_run_initialized(run_dir):
+        return fail(err)
     state = load_json(run_dir / "state.json")
     summary = {
         "title": state["title"],
@@ -2280,6 +2963,7 @@ def cmd_status(args: argparse.Namespace) -> int:
         "setup_confirmed": state["setup_confirmed"],
         "audit_status": state["audit_status"],
         "audit_check_attempts": state["audit_check_attempts"],
+        "prototype_reconciled": bool(state.get("prototype_reconciled", False)),
         "roles": {
             rid: {
                 "status": state["roles"][rid]["status"],
@@ -2395,6 +3079,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_pb.add_argument("--reject", default=None)
     p_pb.add_argument("--out", default=None)
     p_pb.set_defaults(func=cmd_prototype_brief)
+
+    p_ss = sub.add_parser("snapshot-script")
+    p_ss.add_argument("--out", default=None)
+    p_ss.add_argument("--include-dom-export", action="store_true")
+    p_ss.set_defaults(func=cmd_snapshot_script)
+
+    p_rc = sub.add_parser("reconcile-prototype")
+    p_rc.add_argument("--dir", required=True)
+    p_rc.add_argument("--before", default=None)
+    p_rc.add_argument("--after", default=None)
+    p_rc.add_argument("--screenshot-pack-only", action="store_true")
+    p_rc.add_argument("--out", default=None)
+    p_rc.set_defaults(func=cmd_reconcile_prototype)
 
     p_st = sub.add_parser("status")
     p_st.add_argument("--dir", required=True)

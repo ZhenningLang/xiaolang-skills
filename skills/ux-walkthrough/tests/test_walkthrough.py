@@ -1411,6 +1411,644 @@ class WalkthroughTest(unittest.TestCase):
             lines = (par_dir / "roles" / rid / "trace.jsonl").read_text(encoding="utf-8").strip().splitlines()
             self.assertEqual([json.loads(x)["step_id"] for x in lines], ["S01", "S02", "S03"])
 
+    def test_v15_option_specific_fix_and_attention_card_filtering_prevent_contradictory_brief(self) -> None:
+        cfg = self.base_init_cfg(lang="zh")
+        self.assertEqual(self.run_cli("init", "--dir", str(self.run_dir), "--json", "-", stdin_data=cfg).returncode, 0)
+        self.assertEqual(self.run_cli("confirm-setup", "--dir", str(self.run_dir), "--json", "-", stdin_data={}).returncode, 0)
+        self.assertEqual(self.run_cli("blind-prompt", "--dir", str(self.run_dir), "--role", "eng").returncode, 0)
+        self.assertEqual(
+            self.run_cli(
+                "lock-script", "--dir", str(self.run_dir), "--role", "eng", "--json", "-",
+                stdin_data={
+                    "prior_familiar_tools": ["Artificial Analysis"],
+                    "expected_first_move": "扫读主榜单",
+                    "expected_steps": [{"step": 1, "action": "查看产品墙与热力表", "expect_next_at": "卡片与表格主体"}],
+                    "self_rescue_habit": "看顶部导航",
+                },
+            ).returncode,
+            0,
+        )
+        tok = json.loads(
+            self.run_cli(
+                "intent", "--dir", str(self.run_dir), "--role", "eng", "--json", "-",
+                stdin_data={"will_do": "打开产品墙与榜单", "expect_see": "产品卡片与完整热力矩阵", "expect_next_at": "卡片正面入口"},
+            ).stdout
+        )["token"]
+        self.assertEqual(
+            self.run_cli(
+                "observe", "--dir", str(self.run_dir), "--role", "eng", "--json", "-",
+                stdin_data={
+                    "token": tok,
+                    "screenshot": str(self.png1),
+                    "url": "https://example.test/estimator",
+                    "main_body_linked": "yes",
+                    "outcome_matched": "no",
+                    "next_at_hand": "no",
+                    "needed_crutch": "no",
+                    "self_rescue": "rescued",
+                    "actual_summary": "产品墙需悬停翻牌，热力表右缘微切",
+                },
+            ).returncode,
+            0,
+        )
+
+        payload = {
+            "audit_overrides": [],
+            "preserved_good_designs": [{"area": "中英零刷新切换", "why_keep": "切换流畅"}],
+            "findings": [
+                {
+                    "id": "F02",
+                    "title": "清除单厂商暖橙偏袒底纹",
+                    "severity": "high",
+                    "needs_owner_decision": False,
+                    "evidence_type": "step",
+                    "evidence_id": "S01",
+                    "what_user_experienced": "单家系统垫底仍高亮",
+                    "action_type": "delete_noise",
+                    "fix_proposal": "移除绑定单厂商的专属暖橙行底，统一采用中性底色",
+                },
+                {
+                    "id": "F04",
+                    "title": "热力矩阵右缘微切处置",
+                    "severity": "high",
+                    "needs_owner_decision": True,
+                    "decision_question": "15 列热力矩阵在 1440px 右缘微切如何处理？",
+                    "decision_options": [
+                        {"id": "A", "label": "收紧列间距并保留显式横向滚动，15 列继续同屏平铺", "fix_proposal": "收紧列内边距并增加右缘渐隐滚动提示，保持全部 15 列同表平铺", "recommended": True},
+                        {"id": "B", "label": "按维度拆成两组切换", "fix_proposal": "拆成核心与难度两个分组页签切换", "recommended": False},
+                    ],
+                    "evidence_type": "step",
+                    "evidence_id": "S01",
+                    "what_user_experienced": "最右列被截断",
+                    "action_type": "hide_advanced",
+                    "fix_proposal": "拆成核心与难度两个分组页签切换",
+                    "honesty_tag": "[频率假设：待确认]",
+                },
+                {
+                    "id": "F08",
+                    "title": "产品墙翻牌与定性六维图层级",
+                    "severity": "high",
+                    "needs_owner_decision": True,
+                    "decision_question": "产品墙翻牌卡片与六维定性画像如何处置？",
+                    "decision_options": [
+                        {
+                            "id": "A",
+                            "label": "客观实测优先 + 取消翻牌改为直达卡",
+                            "detail": "取消产品墙悬停翻牌机制，替换为紧凑直达卡并将六维画像下移至次屏",
+                            "recommended": True,
+                        },
+                        {
+                            "id": "B",
+                            "label": "保留渐变卡但取消自动翻牌",
+                            "detail": "保留彩色渐变背景，取消翻牌背面改为正面底部按钮",
+                            "recommended": False,
+                        },
+                        {
+                            "id": "C",
+                            "label": "维持六维定性画像居首与翻牌交互，仅补全定性口径标签与缺项定价",
+                            "detail": "保留现有产品墙渐变翻牌交互与档案页首屏六维定性画像顺序，仅把卡片整体收小一档并补齐定性评分标签与公开定价口径",
+                            "recommended": False,
+                        },
+                    ],
+                    "evidence_type": "step",
+                    "evidence_id": "S01",
+                    "what_user_experienced": "正面裸分无标签",
+                    "action_type": "rearrange_to_hand",
+                    "promotes_to_primary_viewport": True,
+                    "fills_missing_state": False,
+                    "replaces_or_demotes": "移除翻牌背面并将主观定性六维雷达图下移至次屏",
+                    "fix_proposal": "取消产品墙悬停翻牌机制，压缩卡片高度并将主观定性六维画像移至客观三榜之后",
+                },
+            ],
+            "attention_cards": [
+                {
+                    "page": "产品墙与榜单",
+                    "core_question": "各家平台实测谁领先？",
+                    "after_top_focal_points": ["中性榜单", "产品墙"],
+                    "dispositions": [
+                        {"element": "单厂商暖橙高亮底纹", "action": "Delete", "destination": "全部改用中性行底", "finding_id": "F02"},
+                        {"element": "15 列平铺热力矩阵", "action": "Combine", "destination": "按维度分组切换", "finding_id": "F04", "option_id": "B"},
+                        {"element": "产品墙大尺寸渐变卡与悬停翻牌", "action": "Delete", "destination": "替换为无翻牌紧凑直达卡", "finding_id": "F08", "option_id": "A"},
+                        {"element": "产品墙裸数字 89/86", "action": "Rearrange", "destination": "补全定性均分/100 标签并收小卡片", "finding_id": "F08", "option_id": "C"},
+                        {"element": "未绑定建议编号的首页平铺两榜", "action": "Delete", "destination": "浓缩为三张导览摘要卡"},
+                    ],
+                }
+            ],
+        }
+        fpath = self.run_dir / "audit" / "findings.json"
+        fpath.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        chk = self.run_cli("check-findings", "--dir", str(self.run_dir), "--findings", str(fpath))
+        self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
+        self.assertEqual(self.run_cli("build-report", "--dir", str(self.run_dir)).returncode, 0)
+
+        dec_md = self.run_dir / "decisions.md"
+        dec_md.write_text(
+            "# Demo — 拍板清单\n\n"
+            "- [ACCEPT] **F02** (delete_noise): 清除单厂商暖橙偏袒底纹\n"
+            "- [REJECT] **F04** (hide_advanced): 热力矩阵右缘微切处置\n"
+            "- [ACCEPT:C] **F08** (rearrange_to_hand): 产品墙翻牌与定性六维图层级 — 选 C: 维持六维定性画像居首 | 批注: 产品墙设计很好，改小一档即可\n",
+            encoding="utf-8",
+        )
+        pb = self.run_cli("prototype-brief", "--dir", str(self.run_dir), "--decisions", str(dec_md))
+        self.assertEqual(pb.returncode, 0, pb.stderr)
+        brief_md = Path(json.loads(pb.stdout)["prototype_brief"]).read_text(encoding="utf-8")
+
+        # Chosen Option C detail and matching disposition must appear
+        self.assertIn("保留现有产品墙渐变翻牌交互与档案页首屏六维定性画像顺序", brief_md)
+        self.assertIn("补全定性均分/100 标签并收小卡片", brief_md)
+        self.assertIn("全部改用中性行底", brief_md)
+
+        # Unchosen Option A fix_proposal, replaces_or_demotes, rejected F04 disposition, and unlinked destructive disposition MUST NOT leak!
+        self.assertNotIn("取消产品墙悬停翻牌机制", brief_md)
+        self.assertNotIn("移除翻牌背面", brief_md)
+        self.assertNotIn("替换为无翻牌紧凑直达卡", brief_md)
+        self.assertNotIn("按维度分组切换", brief_md)
+        self.assertNotIn("浓缩为三张导览摘要卡", brief_md)
+
+    def test_v15_co_visibility_loss_forces_owner_fork_while_allowing_30_field_form_grouping(self) -> None:
+        cfg = self.base_init_cfg(lang="zh")
+        self.assertEqual(self.run_cli("init", "--dir", str(self.run_dir), "--json", "-", stdin_data=cfg).returncode, 0)
+        self.assertEqual(self.run_cli("confirm-setup", "--dir", str(self.run_dir), "--json", "-", stdin_data={}).returncode, 0)
+        self.assertEqual(self.run_cli("blind-prompt", "--dir", str(self.run_dir), "--role", "eng").returncode, 0)
+        self.assertEqual(
+            self.run_cli(
+                "lock-script", "--dir", str(self.run_dir), "--role", "eng", "--json", "-",
+                stdin_data={
+                    "prior_familiar_tools": ["Grafana"],
+                    "expected_first_move": "填写核心配置",
+                    "expected_steps": [{"step": 1, "action": "提交表单", "expect_next_at": "底部保存区"}],
+                    "self_rescue_habit": "看分组标题",
+                },
+            ).returncode,
+            0,
+        )
+        tok = json.loads(
+            self.run_cli(
+                "intent", "--dir", str(self.run_dir), "--role", "eng", "--json", "-",
+                stdin_data={"will_do": "打开后台配置页与热力表", "expect_see": "清晰核心字段与完整表格", "expect_next_at": "主表单顶部"},
+            ).stdout
+        )["token"]
+        self.assertEqual(
+            self.run_cli(
+                "observe", "--dir", str(self.run_dir), "--role", "eng", "--json", "-",
+                stdin_data={
+                    "token": tok,
+                    "screenshot": str(self.png1),
+                    "url": "https://example.test/estimator",
+                    "main_body_linked": "no",
+                    "outcome_matched": "no",
+                    "next_at_hand": "no",
+                    "needed_crutch": "yes",
+                    "self_rescue": "rescued",
+                    "actual_summary": "30 个未分组配置项平铺占满两屏，下方 15 列矩阵右缘微切",
+                },
+            ).returncode,
+            0,
+        )
+
+        fpath = self.run_dir / "audit" / "findings.json"
+        # 1. Disguised table-split labeled rename_or_constrain with needs_owner_decision=False MUST be rejected by Gate 5
+        sneaky_split = {
+            "audit_overrides": [],
+            "preserved_good_designs": [],
+            "findings": [
+                {
+                    "id": "F04",
+                    "title": "收紧宽表列宽与分组",
+                    "severity": "high",
+                    "needs_owner_decision": False,
+                    "co_visibility_loss": "15 列热力矩阵被拆为「核心+平台(9列)」与「难度+品牌(6列)」双页签切换，不再能同屏一眼横扫全部 15 列",
+                    "evidence_type": "step",
+                    "evidence_id": "S01",
+                    "what_user_experienced": "最右列被截断",
+                    "action_type": "rename_or_constrain",
+                    "fix_proposal": "将 15 列热力矩阵按业务维度拆为两组切换",
+                }
+            ],
+        }
+        fpath.write_text(json.dumps(sneaky_split, ensure_ascii=False), encoding="utf-8")
+        bad_chk = self.run_cli("check-findings", "--dir", str(self.run_dir), "--findings", str(fpath))
+        self.assertNotEqual(bad_chk.returncode, 0)
+        self.assertIn("co_visibility_loss", bad_chk.stdout)
+
+        # 2. Positive control: 30-field admin form grouping passes cleanly when co_visibility_loss is disclosed as an owner fork
+        honest_form_grouping = {
+            "audit_overrides": [],
+            "preserved_good_designs": [],
+            "findings": [
+                {
+                    "id": "F01",
+                    "title": "收纳 30 字段配置表单中的 22 项低频参数",
+                    "one_line_summary": "首屏仅保留 8 个必填连接项，22 个低频 TLS 与重试参数收进高级折叠面板",
+                    "severity": "high",
+                    "needs_owner_decision": True,
+                    "co_visibility_loss": "22 个低频 TLS 证书与退避重试输入框收进「高级连接参数 (22) ▸」后不再默认同屏展开",
+                    "decision_question": "是否将 22 个低频 TLS 与重试参数收进高级折叠区（首屏仅留 8 个核心必填项）？",
+                    "decision_options": [
+                        {
+                            "id": "A",
+                            "label": "收纳 22 项低频参数进折叠面板，首屏聚焦 8 个必填项",
+                            "fix_proposal": "首屏展示 8 个必填连接参数，将其余 22 个低频参数收进带计数的「高级连接参数 (22) ▸」折叠区",
+                            "recommended": True,
+                        },
+                        {
+                            "id": "B",
+                            "label": "保持全部 30 个字段同页平铺，仅加三组小标题分隔",
+                            "fix_proposal": "保留全部 30 个字段默认平铺展开，仅按连接、鉴权、重试添加三行轻量分组小标题",
+                            "recommended": False,
+                        },
+                    ],
+                    "evidence_type": "step",
+                    "evidence_id": "S01",
+                    "what_user_experienced": "30 个输入框无分组平铺导致漏填必填项",
+                    "action_type": "hide_advanced",
+                    "fix_proposal": "首屏展示 8 个必填连接参数，将其余 22 个低频参数收进带计数的「高级连接参数 (22) ▸」折叠区",
+                    "honesty_tag": "[频率假设：待结合真实配置频次确认]",
+                }
+            ],
+        }
+        fpath.write_text(json.dumps(honest_form_grouping, ensure_ascii=False), encoding="utf-8")
+        ok_chk = self.run_cli("check-findings", "--dir", str(self.run_dir), "--findings", str(fpath))
+        self.assertEqual(ok_chk.returncode, 0, ok_chk.stdout + ok_chk.stderr)
+
+        rep = self.run_cli("build-report", "--dir", str(self.run_dir))
+        self.assertEqual(rep.returncode, 0, rep.stderr)
+        md_text = (self.run_dir / "report.md").read_text(encoding="utf-8")
+        html_text = (self.run_dir / "report.html").read_text(encoding="utf-8")
+        self.assertIn("22 个低频 TLS 证书与退避重试输入框", md_text)
+        self.assertIn("同屏可见性代价", md_text)
+        self.assertIn("co-vis-warn", html_text)
+        self.assertIn("同屏可见性代价: ", html_text)
+
+        # Exported decisions.md with co-visibility trade-off segment must NOT pollute User note in prototype_brief.md
+        dec_covis = self.run_dir / "decisions_covis.md"
+        dec_covis.write_text(
+            "# Demo — 拍板清单\n\n"
+            "- [ACCEPT:A] **F01** (hide_advanced): 收纳 30 字段配置表单中的 22 项低频参数 — 选 A: 收纳 22 项低频参数进折叠面板，首屏聚焦 8 个必填项 | 同屏可见性代价: 22 个低频 TLS 证书与退避重试输入框收进「高级连接参数 (22) ▸」后不再默认同屏展开\n",
+            encoding="utf-8",
+        )
+        pb_covis = self.run_cli("prototype-brief", "--dir", str(self.run_dir), "--decisions", str(dec_covis))
+        self.assertEqual(pb_covis.returncode, 0, pb_covis.stderr)
+        pb_covis_txt = Path(json.loads(pb_covis.stdout)["prototype_brief"]).read_text(encoding="utf-8")
+        self.assertIn("已确认的同屏可见性取舍", pb_covis_txt)
+        self.assertNotIn("用户批注", pb_covis_txt)
+
+    def test_v15_setup_captures_style_reference_protected_areas_and_co_visible_blocks_without_leaking_to_blind_prompt(self) -> None:
+        cfg = self.base_init_cfg(
+            lang="zh",
+            style_reference="https://artificialanalysis.ai/ （纯白底大号衬线标题与克制细线）",
+            protected_areas=["产品墙渐变卡片格调", "首页三大榜单纵向连续平铺"],
+        )
+        self.assertEqual(self.run_cli("init", "--dir", str(self.run_dir), "--json", "-", stdin_data=cfg).returncode, 0)
+        # confirm-setup can also update co_visible_blocks and append/override protected_areas
+        conf = self.run_cli(
+            "confirm-setup",
+            "--dir",
+            str(self.run_dir),
+            "--json",
+            "-",
+            stdin_data={
+                "co_visible_blocks": [
+                    {
+                        "page": "首页 (/)",
+                        "scope": "same_page_scroll",
+                        "items": ["受众预测 v0.1", "描述找达人 v2.2", "相似找达人"],
+                    },
+                    {
+                        "page": "描述找达人榜",
+                        "scope": "same_screen",
+                        "items": ["15 列全量切片热力矩阵"],
+                    },
+                ]
+            },
+        )
+        self.assertEqual(conf.returncode, 0, conf.stderr)
+
+        # Beat A blind_prompt MUST NOT leak style_reference, protected_areas, or co_visible_blocks
+        bp = self.run_cli("blind-prompt", "--dir", str(self.run_dir), "--role", "eng")
+        self.assertEqual(bp.returncode, 0, bp.stderr)
+        blind_txt = Path(json.loads(bp.stdout)["blind_prompt"]).read_text(encoding="utf-8")
+        self.assertNotIn("artificialanalysis.ai", blind_txt)
+        self.assertNotIn("产品墙渐变卡片格调", blind_txt)
+        self.assertNotIn("15 列全量切片热力矩阵", blind_txt)
+
+        self.assertEqual(
+            self.run_cli(
+                "lock-script", "--dir", str(self.run_dir), "--role", "eng", "--json", "-",
+                stdin_data={
+                    "prior_familiar_tools": ["Stripe"],
+                    "expected_first_move": "扫读主榜单",
+                    "expected_steps": [{"step": 1, "action": "查看表格", "expect_next_at": "表格主体"}],
+                    "self_rescue_habit": "看导航栏",
+                },
+            ).returncode,
+            0,
+        )
+        tok = json.loads(
+            self.run_cli(
+                "intent", "--dir", str(self.run_dir), "--role", "eng", "--json", "-",
+                stdin_data={"will_do": "打开首页", "expect_see": "评测榜单", "expect_next_at": "榜单下方"},
+            ).stdout
+        )["token"]
+        self.assertEqual(
+            self.run_cli(
+                "observe", "--dir", str(self.run_dir), "--role", "eng", "--json", "-",
+                stdin_data={
+                    "token": tok,
+                    "screenshot": str(self.png1),
+                    "url": "https://example.test/estimator",
+                    "main_body_linked": "yes",
+                    "outcome_matched": "yes",
+                    "next_at_hand": "done",
+                    "needed_crutch": "no",
+                    "self_rescue": "na",
+                    "actual_summary": "榜单平铺清晰",
+                },
+            ).returncode,
+            0,
+        )
+
+        # Stage 3 audit-prompt MUST receive style_reference, protected_areas, and co_visible_blocks
+        ap = self.run_cli("audit-prompt", "--dir", str(self.run_dir))
+        self.assertEqual(ap.returncode, 0, ap.stderr)
+        ap_txt = Path(json.loads(ap.stdout)["audit_prompt"]).read_text(encoding="utf-8")
+        self.assertIn("artificialanalysis.ai", ap_txt)
+        self.assertIn("产品墙渐变卡片格调", ap_txt)
+        self.assertIn("受众预测 v0.1", ap_txt)
+        self.assertIn("15 列全量切片热力矩阵", ap_txt)
+
+        # Stage 5 prototype-brief MUST receive style_reference, protected_areas, co_visible_blocks, and forbid fake sample numbers
+        fpath = self.run_dir / "audit" / "findings.json"
+        fpath.write_text(
+            json.dumps(
+                {
+                    "audit_overrides": [],
+                    "preserved_good_designs": [{"area": "三大榜单平铺", "why_keep": "零点击扫读"}],
+                    "findings": [],
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        self.assertEqual(self.run_cli("check-findings", "--dir", str(self.run_dir), "--findings", str(fpath)).returncode, 0)
+        pb = self.run_cli("prototype-brief", "--dir", str(self.run_dir))
+        self.assertEqual(pb.returncode, 0, pb.stderr)
+        pb_txt = Path(json.loads(pb.stdout)["prototype_brief"]).read_text(encoding="utf-8")
+        self.assertIn("artificialanalysis.ai", pb_txt)
+        self.assertIn("产品墙渐变卡片格调", pb_txt)
+        self.assertIn("受众预测 v0.1", pb_txt)
+        self.assertNotIn("脱敏样例数据", pb_txt)
+        self.assertIn("逐字保真", pb_txt)
+
+    def test_v15_snapshot_script_and_reconcile_prototype_catch_dropped_sections_and_wrong_numbers(self) -> None:
+        import shutil as _shutil
+
+        cfg = self.base_init_cfg(
+            lang="zh",
+            style_reference="https://artificialanalysis.ai/",
+            protected_areas=["首页三大榜单纵向连续平铺", "15 列热力矩阵同屏横扫"],
+        )
+        self.assertEqual(self.run_cli("init", "--dir", str(self.run_dir), "--json", "-", stdin_data=cfg).returncode, 0)
+        self.assertEqual(self.run_cli("confirm-setup", "--dir", str(self.run_dir), "--json", "-", stdin_data={}).returncode, 0)
+        self.assertEqual(self.run_cli("blind-prompt", "--dir", str(self.run_dir), "--role", "eng").returncode, 0)
+        self.assertEqual(
+            self.run_cli(
+                "lock-script", "--dir", str(self.run_dir), "--role", "eng", "--json", "-",
+                stdin_data={
+                    "prior_familiar_tools": ["Artificial Analysis"],
+                    "expected_first_move": "扫读主榜单",
+                    "expected_steps": [{"step": 1, "action": "查看首页与热力矩阵", "expect_next_at": "表格行"}],
+                    "self_rescue_habit": "看顶栏",
+                },
+            ).returncode,
+            0,
+        )
+        tok = json.loads(
+            self.run_cli(
+                "intent", "--dir", str(self.run_dir), "--role", "eng", "--json", "-",
+                stdin_data={"will_do": "查看首页与热力矩阵", "expect_see": "三榜平铺与 15 列矩阵", "expect_next_at": "表格右侧"},
+            ).stdout
+        )["token"]
+        self.assertEqual(
+            self.run_cli(
+                "observe", "--dir", str(self.run_dir), "--role", "eng", "--json", "-",
+                stdin_data={
+                    "token": tok,
+                    "screenshot": str(self.png1),
+                    "url": "https://example.test/estimator",
+                    "main_body_linked": "yes",
+                    "outcome_matched": "no",
+                    "next_at_hand": "yes",
+                    "needed_crutch": "no",
+                    "self_rescue": "na",
+                    "actual_summary": "首页右栏 5 条撑出左栏白洞，热力表右缘微切",
+                },
+            ).returncode,
+            0,
+        )
+
+        # 1. snapshot-script must output valid executable browser JS (verified via Node --check when available)
+        snap_js_path = self.run_dir / "extract_snapshot.js"
+        ss = self.run_cli("snapshot-script", "--out", str(snap_js_path))
+        self.assertEqual(ss.returncode, 0, ss.stderr)
+        self.assertTrue(snap_js_path.is_file())
+        node_bin = _shutil.which("node")
+        if node_bin:
+            chk_js = subprocess.run([node_bin, "--check", str(snap_js_path)], capture_output=True, text=True)
+            self.assertEqual(chk_js.returncode, 0, chk_js.stderr)
+
+        # 2. Validate findings (F01 only trims right sidebar, zero co_visibility_loss; F04 split is REJECTED by user)
+        fpath = self.run_dir / "audit" / "findings.json"
+        fpath.write_text(
+            json.dumps(
+                {
+                    "audit_overrides": [],
+                    "preserved_good_designs": [{"area": "三大榜单平铺", "why_keep": "零点击全景对比"}],
+                    "findings": [
+                        {
+                            "id": "F01",
+                            "title": "首页右栏收口回 2 条消除左栏白洞",
+                            "severity": "high",
+                            "needs_owner_decision": False,
+                            "co_visibility_loss": "",
+                            "evidence_type": "step",
+                            "evidence_id": "S01",
+                            "what_user_experienced": "右栏 5 条撑高左栏留白",
+                            "action_type": "delete_noise",
+                            "fix_proposal": "将右栏动态由 5 条精简为 2 条精选更新",
+                        },
+                        {
+                            "id": "F04",
+                            "title": "热力矩阵拆组或紧缩",
+                            "severity": "high",
+                            "needs_owner_decision": True,
+                            "co_visibility_loss": "拆成双页签后无法同屏看到难度与品牌切片列",
+                            "decision_question": "15 列热力矩阵如何消除右切？",
+                            "decision_options": [
+                                {"id": "A", "label": "收紧列宽并加滚动提示，保持全列平铺", "fix_proposal": "收紧内边距保持全列同表", "recommended": True},
+                                {"id": "B", "label": "拆为两组页签切换", "fix_proposal": "拆为两组页签", "recommended": False},
+                            ],
+                            "evidence_type": "step",
+                            "evidence_id": "S01",
+                            "what_user_experienced": "最右列被切",
+                            "action_type": "hide_advanced",
+                            "fix_proposal": "拆为两组页签",
+                            "honesty_tag": "[频率假设：待确认]",
+                        },
+                    ],
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        self.assertEqual(self.run_cli("check-findings", "--dir", str(self.run_dir), "--findings", str(fpath)).returncode, 0)
+        # User rejects F04 split and accepts F01
+        pb = self.run_cli("prototype-brief", "--dir", str(self.run_dir), "--reject", "F04")
+        self.assertEqual(pb.returncode, 0, pb.stderr)
+
+        before_snap = {
+            "schema_version": 1,
+            "url": "http://127.0.0.1:4173/",
+            "viewport": {"width": 1440, "height": 900},
+            "sections": [
+                {"heading": "受众预测 v0.1", "level": "h2", "above_fold": True},
+                {"heading": "检索评测 (EvalBench v2.2)", "level": "h2", "above_fold": False},
+                {"heading": "相似检索榜", "level": "h2", "above_fold": False},
+            ],
+            "tables": [
+                {
+                    "caption_or_heading": "全量 11 维切片与单裁判热力矩阵",
+                    "headers": ["", "Strong@10", "IG (20)", "YT (20)", "T3 小众 (9)"],
+                    "rows": {
+                        "System Alpha": {"Strong@10": ["46.0"], "IG (20)": ["52.0"], "YT (20)": ["32.0"], "T3 小众 (9)": ["24.4"]},
+                        "System Beta": {"Strong@10": ["46.0"], "IG (20)": ["49.5"], "YT (20)": ["31.5"], "T3 小众 (9)": ["37.8"]},
+                    },
+                }
+            ],
+            "chrome_counts": {"buttons": 4, "tabs_or_segments": 2, "pills_or_badges": 6, "drawers_or_details": 0},
+            "style_tokens": {"body_bg": "rgb(255, 255, 255)", "heading_font": "Source Serif 4", "card_radii": ["8px"], "card_shadows": ["none"]},
+            "unverifiable_regions": [{"kind": "canvas", "count": 1, "note": "radar chart canvas"}],
+        }
+        before_path = self.run_dir / "before_snap.json"
+        before_path.write_text(json.dumps(before_snap, ensure_ascii=False), encoding="utf-8")
+
+        # 3. Bad prototype (benchmark failure replay): silently drops 2 homepage sections, drops T3 column, and corrupts Strong@10/IG/YT numbers!
+        bad_after_snap = {
+            "schema_version": 1,
+            "url": "file:///tmp/prototype.html",
+            "viewport": {"width": 1440, "height": 900},
+            "sections": [
+                {"heading": "受众预测 v0.1", "level": "h2", "above_fold": True},
+            ],
+            "tables": [
+                {
+                    "caption_or_heading": "分维切片矩阵 — 全量 11 维切片与单裁判热力矩阵",
+                    "headers": ["", "Strong@10", "IG (20)", "YT (20)"],
+                    "rows": {
+                        "System Alpha": {"Strong@10": ["41.0"], "IG (20)": ["46.5"], "YT (20)": ["37.5"]},
+                        "System Beta": {"Strong@10": ["46.0"], "IG (20)": ["45.0"], "YT (20)": ["36.0"]},
+                    },
+                }
+            ],
+            "chrome_counts": {"buttons": 9, "tabs_or_segments": 5, "pills_or_badges": 22, "drawers_or_details": 2},
+            "style_tokens": {"body_bg": "rgb(250, 249, 246)", "heading_font": "PingFang SC", "card_radii": ["8px", "12px"], "card_shadows": ["0 4px 14px rgba(0,0,0,.04)"]},
+            "unverifiable_regions": [],
+        }
+        bad_after_path = self.run_dir / "bad_after_snap.json"
+        bad_after_path.write_text(json.dumps(bad_after_snap, ensure_ascii=False), encoding="utf-8")
+
+        bad_rec = self.run_cli(
+            "reconcile-prototype", "--dir", str(self.run_dir), "--before", str(before_path), "--after", str(bad_after_path)
+        )
+        self.assertEqual(bad_rec.returncode, 1)
+        bad_report = json.loads(bad_rec.stdout)
+        self.assertFalse(bad_report["ok"])
+        self.assertGreaterEqual(len(bad_report["unapproved_dropped_sections"]), 2)
+        self.assertIn("T3 小众 (9)", json.dumps(bad_report["unapproved_dropped_columns"], ensure_ascii=False))
+        self.assertGreaterEqual(len(bad_report["mutated_numbers"]), 3)
+        self.assertIn("Strong@10", json.dumps(bad_report["mutated_numbers"], ensure_ascii=False))
+        self.assertIn("52.0", json.dumps(bad_report["mutated_numbers"], ensure_ascii=False))
+        self.assertIn("46.5", json.dumps(bad_report["mutated_numbers"], ensure_ascii=False))
+
+        # 4. Good faithful prototype: preserves all 3 sections, all 5 columns, and exact numbers, while reporting canvas/chrome drift honestly
+        good_after_snap = dict(before_snap)
+        good_after_snap["chrome_counts"] = {"buttons": 5, "tabs_or_segments": 2, "pills_or_badges": 6, "drawers_or_details": 0}
+        good_after_path = self.run_dir / "good_after_snap.json"
+        good_after_path.write_text(json.dumps(good_after_snap, ensure_ascii=False), encoding="utf-8")
+
+        good_rec = self.run_cli(
+            "reconcile-prototype", "--dir", str(self.run_dir), "--before", str(before_path), "--after", str(good_after_path)
+        )
+        self.assertEqual(good_rec.returncode, 0, good_rec.stdout + good_rec.stderr)
+        good_report = json.loads(good_rec.stdout)
+        self.assertTrue(good_report["ok"])
+        self.assertEqual(good_report["unapproved_dropped_sections"], [])
+        self.assertEqual(good_report["unapproved_dropped_columns"], [])
+        self.assertEqual(good_report["mutated_numbers"], [])
+        self.assertTrue(good_report["needs_visual_signoff"])
+        self.assertEqual(good_report["chrome_drift"]["buttons"], 1)
+        self.assertEqual(len(good_report["unverifiable_regions"]), 1)
+
+        # 5. Screenshot-pack fallback & uninitialized run_dir clean failure (no .state.lock pollution)
+        sp_rec = self.run_cli("reconcile-prototype", "--dir", str(self.run_dir), "--screenshot-pack-only")
+        self.assertEqual(sp_rec.returncode, 0, sp_rec.stderr)
+        self.assertEqual(json.loads(sp_rec.stdout)["verdict"], "unverifiable_screenshot_pack")
+
+        bogus_dir = self.tmp / "uninitialized_dir"
+        bad_dir_res = self.run_cli("confirm-setup", "--dir", str(bogus_dir), "--json", "-", stdin_data={})
+        self.assertNotEqual(bad_dir_res.returncode, 0)
+        self.assertFalse((bogus_dir / ".state.lock").exists())
+
+        # Execute SNAPSHOT_EXTRACTOR_JS in Node mock DOM when node is available
+        if node_bin:
+            dom_eval = self.run_dir / "test_snap_dom.js"
+            dom_eval.write_text(
+                f"""
+                const fs = require('fs');
+                const vm = require('vm');
+                const code = fs.readFileSync({json.dumps(str(snap_js_path))}, 'utf8');
+                const protoBtn = {{ tagName: 'BUTTON', innerText: 'Preview Toggle', closest: sel => true, getBoundingClientRect: () => ({{width:80,height:24,top:10}}) }};
+                const h2 = {{ tagName: 'H2', innerText: '受众预测 v0.1', textContent: '受众预测 v0.1', closest: () => false, getBoundingClientRect: () => ({{width:400,height:32,top:120}}) }};
+                const td0 = {{ tagName: 'TD', innerText: 'System Alpha', closest: () => false }};
+                const td1 = {{ tagName: 'TD', innerText: '52.0%', closest: () => false }};
+                const tr = {{ tagName: 'TR', closest: () => false, getBoundingClientRect: () => ({{width:600,height:30,top:200}}), querySelectorAll: () => [td0, td1] }};
+                const th0 = {{ tagName: 'TH', innerText: '' }};
+                const th1 = {{ tagName: 'TH', innerText: 'IG (20)' }};
+                const tbl = {{
+                  tagName: 'TABLE', closest: () => false, parentElement: null, previousElementSibling: h2,
+                  getBoundingClientRect: () => ({{width:600,height:120,top:180}}),
+                  querySelector: s => null,
+                  querySelectorAll: s => s.includes('thead') ? [th0, th1] : (s === 'tbody tr' ? [tr] : [])
+                }};
+                const ctx = {{
+                  window: {{
+                    location: {{ href: 'http://127.0.0.1:4173/' }},
+                    innerWidth: 1440, innerHeight: 900,
+                    getComputedStyle: () => ({{ display: 'block', visibility: 'visible', opacity: '1', backgroundColor: 'rgb(255, 255, 255)', fontFamily: 'Source Serif 4', borderRadius: '8px', boxShadow: 'none' }})
+                  }},
+                  document: {{
+                    body: {{}},
+                    querySelectorAll: sel => {{
+                      if (sel === 'h1, h2, h3') return [h2];
+                      if (sel === 'table') return [tbl];
+                      if (sel.startsWith('button')) return [protoBtn];
+                      return [];
+                    }}
+                  }}
+                }};
+                const out = vm.runInNewContext(code, ctx);
+                process.stdout.write(JSON.stringify(out));
+                """,
+                encoding="utf-8",
+            )
+            nr = subprocess.run([node_bin, str(dom_eval)], capture_output=True, text=True)
+            self.assertEqual(nr.returncode, 0, nr.stderr)
+            snap_out = json.loads(nr.stdout)
+            self.assertEqual(snap_out["sections"][0]["heading"], "受众预测 v0.1")
+            self.assertEqual(snap_out["tables"][0]["rows"]["System Alpha"]["IG (20)"], ["52.0"])
+            # Prototype preview bar button MUST be ignored!
+            self.assertEqual(snap_out["chrome_counts"]["buttons"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
