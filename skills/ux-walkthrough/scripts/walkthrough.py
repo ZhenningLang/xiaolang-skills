@@ -1519,7 +1519,7 @@ def normalize_finding_for_decision(f: dict, lang: str) -> dict:
 
                 if no["keep_current"] or no["preserves_co_visibility"]:
                     inherits_top = False
-                elif co_vis_str and not eff_cv:
+                elif (co_vis_str or any_nonempty_explicit_cv) and not eff_cv:
                     inherits_top = False
                 elif matching_top_ids:
                     inherits_top = no["id"] in matching_top_ids
@@ -2782,7 +2782,6 @@ SNAPSHOT_EXTRACTOR_JS = """(() => {
       });
       const maxCols = grid.reduce((m, row) => Math.max(m, row ? row.length : 0), 0);
       const colChains = [];
-      const leafCounts = {};
       for (let c = 0; c < maxCols; c++) {
         const chain = [];
         for (let r = 0; r < grid.length; r++) {
@@ -2790,11 +2789,6 @@ SNAPSHOT_EXTRACTOR_JS = """(() => {
           if (v && (chain.length === 0 || chain[chain.length - 1] !== v)) chain.push(v);
         }
         colChains.push(chain);
-        const leaf = chain.length ? chain[chain.length - 1] : '';
-        if (leaf) {
-          const lk = leaf.toLowerCase();
-          leafCounts[lk] = (leafCounts[lk] || 0) + 1;
-        }
       }
       const merged = colChains.map((chain, c) => {
         if (!chain.length) return 'col_' + c;
@@ -2827,18 +2821,41 @@ SNAPSHOT_EXTRACTOR_JS = """(() => {
       parsedRows.push(cells);
     }
     let keyCol = 0;
-    const isRankOnly = colIdx => parsedRows.every(r => /^#?\\d+\\.?$/.test(r[colIdx] || ''));
-    const isSeqRankIndex = colIdx => {
-      const h = (headers[colIdx] || '').toLowerCase();
-      const rankHdr = !h || /^col_\\d+$/.test(h) || /^(?:#|no\\.?|rank|排名|序号|名次)$/.test(h);
-      return rankHdr && parsedRows.every((r, idx) => (r[colIdx] || '').replace(/^#|\\.?$/g, '') === String(idx + 1));
+    const isMetricLike = val => {
+      const t = (val || '').trim();
+      if (!t) return false;
+      return /^[+-]?[$¥€£]?\\d[\\d,]*(?:\\.\\d+)?(?:\\s*(?:%|ms|s|sec|m|h|kb|mb|gb|tb|x|fps|qps|tps|bps|k|w|万|亿))?$/i.test(t);
     };
+    const isRankCol = colIdx => {
+      const h = (headers[colIdx] || '').trim().toLowerCase();
+      const explicitRankHdr = /^(?:#|no\\.?|rank|排名|序号|名次)$/i.test(h);
+      const unnamedHdr = !h || /^col_\\d+$/.test(h);
+      if (explicitRankHdr) {
+        return parsedRows.every(r => !r[colIdx] || /^#?\\d+\\.?$/.test(r[colIdx]));
+      }
+      if (unnamedHdr) {
+        return parsedRows.every((r, idx) => (r[colIdx] || '').replace(/^#|\\.?$/g, '') === String(idx + 1));
+      }
+      return false;
+    };
+    const skippedPreKeyCols = new Set();
     if (parsedRows.length > 0) {
       const maxC = parsedRows.reduce((m, r) => Math.max(m, r.length), 0);
       for (let c = 0; c < maxC; c++) {
         const nonEmpty = parsedRows.filter(r => Boolean(r[c])).length;
-        if (nonEmpty === 0) continue;
-        if (isRankOnly(c) && c + 1 < maxC && parsedRows.some(r => Boolean(r[c + 1]) && !/^#?\\d+\\.?$/.test(r[c + 1]))) {
+        if (nonEmpty === 0) {
+          skippedPreKeyCols.add(c);
+          continue;
+        }
+        if (
+          isRankCol(c)
+          && c + 1 < maxC
+          && parsedRows.some(r => {
+            const nxt = (r[c + 1] || '').trim();
+            return Boolean(nxt) && !/^#?\\d+\\.?$/.test(nxt) && !isMetricLike(nxt);
+          })
+        ) {
+          skippedPreKeyCols.add(c);
           continue;
         }
         keyCol = c;
@@ -2853,10 +2870,8 @@ SNAPSHOT_EXTRACTOR_JS = """(() => {
       const rKey = seenKeys[baseKey] === 1 ? baseKey : (baseKey + ' #' + seenKeys[baseKey]);
       const cellMap = {};
       for (let c = 0; c < cells.length; c++) {
-        if (c === keyCol) continue;
+        if (c === keyCol || skippedPreKeyCols.has(c)) continue;
         const colName = headers[c] || ('col_' + c);
-        if (c < keyCol && !cells[c] && /^col_\\d+$/.test(colName)) continue;
-        if (c < keyCol && isSeqRankIndex(c)) continue;
         cellMap[colName] = nums(cells[c]);
       }
       rowsObj[rKey] = cellMap;
@@ -3146,6 +3161,13 @@ def cmd_reconcile_prototype(args: argparse.Namespace) -> int:
     # 2. Table columns, rows & cell numbers check
     before_tables = [t for t in (before.get("tables") or []) if isinstance(t, dict)]
     after_tables = [t for t in (after.get("tables") or []) if isinstance(t, dict)]
+    global_anc_to_leaves: dict[str, set[str]] = {}
+    for _bt in before_tables:
+        for _bh in (_bt.get("headers") or []):
+            _pts = [p.strip() for p in str(_bh).split(" / ") if p.strip()]
+            if len(_pts) > 1:
+                for _anc in _pts[:-1]:
+                    global_anc_to_leaves.setdefault(_norm_label(_anc), set()).add(_pts[-1])
     unique_b_tbl_cores = _unique_cores([str(t.get("caption_or_heading", "Table")).strip() or "Table" for t in before_tables])
     unique_a_tbl_cores = _unique_cores([str(t.get("caption_or_heading", "")).strip() for t in after_tables])
     used_after_idx: set[int] = set()
@@ -3244,94 +3266,6 @@ def cmd_reconcile_prototype(args: argparse.Namespace) -> int:
                         if cks and cks not in data_a_headers:
                             data_a_headers.append(cks)
 
-        raw_a_headers = list(data_a_headers)
-        unique_b_col_cores = _unique_cores(data_b_headers)
-        unique_a_col_cores = _unique_cores(raw_a_headers)
-
-        def _leaf_col(h: str) -> str:
-            return _norm_label(h.rsplit(" / ", 1)[-1]) if " / " in h else _norm_label(h)
-
-        def _col_covered(col_h: str, allow_core_match: bool) -> bool:
-            if _covered_by_approved_loss(col_h, approved_losses, allow_core=allow_core_match):
-                return True
-            if " / " in col_h:
-                grp, leaf = col_h.split(" / ", 1)
-                if _covered_by_approved_loss(grp, approved_losses, allow_core=False):
-                    return True
-                if [_leaf_col(x) for x in data_b_headers].count(_norm_label(leaf)) == 1:
-                    if _covered_by_approved_loss(leaf, approved_losses, allow_core=False):
-                        return True
-            return False
-
-        b_leaf_counts: dict[str, int] = {}
-        for bh in data_b_headers:
-            lf = _leaf_col(bh)
-            b_leaf_counts[lf] = b_leaf_counts.get(lf, 0) + 1
-        a_leaf_counts: dict[str, int] = {}
-        for ah in raw_a_headers:
-            lf = _leaf_col(ah)
-            a_leaf_counts[lf] = a_leaf_counts.get(lf, 0) + 1
-
-        used_a_headers: set[str] = set()
-        matched_cols: list[tuple[str, str]] = []
-        pending_unnamed_b: list[str] = []
-
-        for bh in data_b_headers:
-            if re.fullmatch(r"col_\d+", bh):
-                pending_unnamed_b.append(bh)
-                continue
-            nbh = _norm_label(bh)
-            cbh = _core_label(bh)
-            lbh = _leaf_col(bh)
-            allow_col_core = cbh in unique_b_col_cores
-            ah_match: str | None = None
-            for ah in raw_a_headers:
-                if ah in used_a_headers:
-                    continue
-                if _norm_label(ah) == nbh:
-                    ah_match = ah
-                    break
-            if ah_match is None and allow_col_core:
-                for ah in raw_a_headers:
-                    if ah in used_a_headers:
-                        continue
-                    if _core_label(ah) == cbh and cbh in unique_a_col_cores:
-                        ah_match = ah
-                        break
-            if ah_match is None and not _col_covered(bh, allow_col_core):
-                if b_leaf_counts.get(lbh, 0) == 1 or a_leaf_counts.get(lbh, 0) == 1:
-                    for ah in raw_a_headers:
-                        if ah in used_a_headers:
-                            continue
-                        if (" / " in bh or " / " in ah) and _leaf_col(ah) == lbh and a_leaf_counts.get(lbh, 0) == 1:
-                            ah_match = ah
-                            break
-            if ah_match is not None:
-                used_a_headers.add(ah_match)
-                matched_cols.append((bh, ah_match))
-            elif not _col_covered(bh, allow_col_core):
-                unapproved_dropped_columns.append({"table": b_name, "column": bh})
-
-        still_unmatched_unnamed: list[str] = []
-        for bh in pending_unnamed_b:
-            nbh = _norm_label(bh)
-            exact_unnamed = next((ah for ah in raw_a_headers if ah not in used_a_headers and _norm_label(ah) == nbh), None)
-            if exact_unnamed is not None:
-                used_a_headers.add(exact_unnamed)
-                matched_cols.append((bh, exact_unnamed))
-            else:
-                still_unmatched_unnamed.append(bh)
-
-        rem_a_headers = [ah for ah in raw_a_headers if ah not in used_a_headers]
-        if still_unmatched_unnamed and len(still_unmatched_unnamed) == len(rem_a_headers):
-            for bh, ah in zip(still_unmatched_unnamed, rem_a_headers):
-                used_a_headers.add(ah)
-                matched_cols.append((bh, ah))
-        else:
-            for bh in still_unmatched_unnamed:
-                if not _covered_by_approved_loss(bh, approved_losses, allow_core=False):
-                    unapproved_dropped_columns.append({"table": b_name, "column": bh})
-
         b_row_keys = [str(k) for k in b_rows.keys()]
         a_row_keys = [str(k) for k in a_rows.keys() if isinstance(a_rows.get(k), dict)]
         unique_b_row_cores = _unique_cores(b_row_keys)
@@ -3344,6 +3278,231 @@ def cmd_reconcile_prototype(args: argparse.Namespace) -> int:
             for ark in a_row_keys
             if _core_label(ark) in unique_a_row_cores
         }
+
+        def _col_parts(h: str) -> list[str]:
+            return [p.strip() for p in h.split(" / ") if p.strip()]
+
+        def _raw_leaf(h: str) -> str:
+            pts = _col_parts(h)
+            return pts[-1] if pts else h.strip()
+
+        def _leaf_col(h: str) -> str:
+            return _norm_label(_raw_leaf(h))
+
+        def _label_matches_loss(lbl: str, low_loss: str, allow_core: bool) -> bool:
+            nl = _norm_label(lbl)
+            cl = _core_label(lbl)
+            core_ok = allow_core and bool(cl) and (len(cl) >= 4 if cl.isascii() else len(cl) >= 2)
+            return _label_in_loss_text(nl, low_loss, min_ascii_len=2) or (
+                core_ok and _label_in_loss_text(cl, low_loss, min_ascii_len=4)
+            )
+
+        named_b_headers = [bh for bh in data_b_headers if not re.fullmatch(r"col_\d+", bh)]
+        pending_unnamed_b = [bh for bh in data_b_headers if re.fullmatch(r"col_\d+", bh)]
+        if full_a_headers:
+            named_a_pool = [
+                ah
+                for cidx, ah in enumerate(full_a_headers)
+                if cidx != a_key_col and ah and not re.fullmatch(r"col_\d+", ah)
+            ]
+        else:
+            named_a_pool = [ah for ah in data_a_headers if not re.fullmatch(r"col_\d+", ah)]
+
+        unique_b_col_cores = _unique_cores(named_b_headers)
+        unique_a_col_cores = _unique_cores(named_a_pool)
+        b_raw_leaves = [_raw_leaf(bh) for bh in named_b_headers]
+        unique_b_leaf_cores = _unique_cores(b_raw_leaves)
+        b_leaf_norm_counts: dict[str, int] = {}
+        anc_to_leaves: dict[str, set[str]] = {}
+        all_anc_labels: list[str] = []
+        for bh in named_b_headers:
+            lf = _leaf_col(bh)
+            b_leaf_norm_counts[lf] = b_leaf_norm_counts.get(lf, 0) + 1
+            pts = _col_parts(bh)
+            if len(pts) > 1:
+                raw_lf = pts[-1]
+                for anc in pts[:-1]:
+                    n_anc = _norm_label(anc)
+                    if n_anc not in anc_to_leaves:
+                        anc_to_leaves[n_anc] = set()
+                        all_anc_labels.append(anc)
+                    anc_to_leaves[n_anc].add(raw_lf)
+        unique_b_anc_cores = _unique_cores(all_anc_labels)
+
+        def _is_direct_group_drop(lbl: str, low_loss: str, allow_core: bool) -> bool:
+            candidates = [_norm_label(lbl)]
+            cl = _core_label(lbl)
+            if allow_core and cl and (len(cl) >= 4 if cl.isascii() else len(cl) >= 2) and cl not in candidates:
+                candidates.append(cl)
+            cleaned = low_loss
+            for cand in candidates:
+                if not cand:
+                    continue
+                cleaned = re.sub(
+                    rf"在\s*{re.escape(cand)}\s*(?:分组|表|列表|矩阵)?\s*(?:中|里|内|下)",
+                    " ",
+                    cleaned,
+                )
+                cleaned = re.sub(
+                    rf"(?<![a-z0-9])(?:in|under|within)\s+{re.escape(cand)}(?![a-z0-9])",
+                    " ",
+                    cleaned,
+                )
+            return _label_matches_loss(lbl, cleaned, allow_core=allow_core)
+
+        def _col_covered(col_h: str, allow_core_match: bool) -> bool:
+            if _covered_by_approved_loss(col_h, approved_losses, allow_core=allow_core_match):
+                return True
+            pts = _col_parts(col_h)
+            if len(pts) > 1:
+                leaf = pts[-1]
+                n_leaf = _norm_label(leaf)
+                leaf_core_unique = _core_label(leaf) in unique_b_leaf_cores
+                if b_leaf_norm_counts.get(n_leaf, 0) == 1:
+                    if _covered_by_approved_loss(leaf, approved_losses, allow_core=leaf_core_unique):
+                        return True
+                for anc in pts[:-1]:
+                    n_anc = _norm_label(anc)
+                    anc_core_unique = _core_label(anc) in unique_b_anc_cores
+                    sib_leaves = list(
+                        anc_to_leaves.get(n_anc, set()) | global_anc_to_leaves.get(n_anc, set())
+                    )
+                    unique_sib_cores = _unique_cores(sib_leaves)
+                    for loss_text in approved_losses.values():
+                        low_loss = _norm_label(loss_text)
+                        if not _label_matches_loss(anc, low_loss, allow_core=anc_core_unique):
+                            continue
+                        if _label_matches_loss(
+                            leaf,
+                            low_loss,
+                            allow_core=(_core_label(leaf) in unique_sib_cores),
+                        ):
+                            return True
+                        if not _is_direct_group_drop(anc, low_loss, allow_core=anc_core_unique):
+                            continue
+                        mentions_other_sib = any(
+                            _label_matches_loss(
+                                sib,
+                                low_loss,
+                                allow_core=(_core_label(sib) in unique_sib_cores),
+                            )
+                            for sib in sib_leaves
+                        )
+                        if mentions_other_sib:
+                            continue
+                        if n_anc == bn and any(
+                            _label_matches_loss(
+                                rk,
+                                low_loss,
+                                allow_core=(_core_label(rk) in unique_b_row_cores),
+                            )
+                            for rk in b_row_keys
+                        ):
+                            continue
+                        return True
+            return False
+
+        used_a_named_idx: set[int] = set()
+        matched_by_b_idx: dict[int, str] = {}
+
+        # Pass 1: exact normalized header match
+        for b_idx, bh in enumerate(named_b_headers):
+            nbh = _norm_label(bh)
+            for a_idx, ah in enumerate(named_a_pool):
+                if a_idx not in used_a_named_idx and _norm_label(ah) == nbh:
+                    used_a_named_idx.add(a_idx)
+                    matched_by_b_idx[b_idx] = ah
+                    break
+
+        # Pass 2: unique core header match
+        for b_idx, bh in enumerate(named_b_headers):
+            if b_idx in matched_by_b_idx:
+                continue
+            cbh = _core_label(bh)
+            if cbh in unique_b_col_cores:
+                for a_idx, ah in enumerate(named_a_pool):
+                    if a_idx not in used_a_named_idx and _core_label(ah) == cbh and cbh in unique_a_col_cores:
+                        used_a_named_idx.add(a_idx)
+                        matched_by_b_idx[b_idx] = ah
+                        break
+
+        # Pass 3: hierarchy flatten/nest suffix fallback on remaining uncovered unique leaves
+        rem_b_p3 = [
+            (b_idx, bh)
+            for b_idx, bh in enumerate(named_b_headers)
+            if b_idx not in matched_by_b_idx and not _col_covered(bh, _core_label(bh) in unique_b_col_cores)
+        ]
+        rem_a_p3 = [(a_idx, ah) for a_idx, ah in enumerate(named_a_pool) if a_idx not in used_a_named_idx]
+        rem_b_leaf_counts: dict[str, int] = {}
+        for _, bh in rem_b_p3:
+            lf = _leaf_col(bh)
+            rem_b_leaf_counts[lf] = rem_b_leaf_counts.get(lf, 0) + 1
+        rem_a_leaf_counts: dict[str, int] = {}
+        for _, ah in rem_a_p3:
+            lf = _leaf_col(ah)
+            rem_a_leaf_counts[lf] = rem_a_leaf_counts.get(lf, 0) + 1
+        for b_idx, bh in rem_b_p3:
+            lbh = _leaf_col(bh)
+            if rem_b_leaf_counts.get(lbh, 0) != 1 or rem_a_leaf_counts.get(lbh, 0) != 1:
+                continue
+            b_segs = tuple(_norm_label(p) for p in _col_parts(bh))
+            for a_idx, ah in rem_a_p3:
+                if a_idx in used_a_named_idx or _leaf_col(ah) != lbh:
+                    continue
+                a_segs = tuple(_norm_label(p) for p in _col_parts(ah))
+                if len(b_segs) != len(a_segs) and (
+                    b_segs[-len(a_segs):] == a_segs or a_segs[-len(b_segs):] == b_segs
+                ):
+                    used_a_named_idx.add(a_idx)
+                    matched_by_b_idx[b_idx] = ah
+                    break
+
+        matched_cols: list[tuple[str, str]] = []
+        for b_idx, bh in enumerate(named_b_headers):
+            if b_idx in matched_by_b_idx:
+                matched_cols.append((bh, matched_by_b_idx[b_idx]))
+            elif not _col_covered(bh, _core_label(bh) in unique_b_col_cores):
+                unapproved_dropped_columns.append({"table": b_name, "column": bh})
+
+        # Pass 4: positional / value-signature pairing for unnamed col_\d+ columns
+        if pending_unnamed_b:
+            used_a_names = {named_a_pool[i] for i in used_a_named_idx}
+            rem_a_headers = [ah for ah in data_a_headers if ah not in used_a_names]
+            rem_unnamed_a = [ah for ah in rem_a_headers if re.fullmatch(r"col_\d+", ah)]
+            if len(pending_unnamed_b) == len(rem_a_headers):
+                for bh, ah in zip(pending_unnamed_b, rem_a_headers):
+                    matched_cols.append((bh, ah))
+            elif len(pending_unnamed_b) == len(rem_unnamed_a):
+                for bh, ah in zip(pending_unnamed_b, rem_unnamed_a):
+                    matched_cols.append((bh, ah))
+            else:
+                shared_row_pairs: list[tuple[dict, dict]] = []
+                for brk, bcells in b_rows.items():
+                    if not isinstance(bcells, dict):
+                        continue
+                    crk = _core_label(brk)
+                    a_hit = a_row_norm_lookup.get(_norm_label(brk)) or (
+                        a_row_core_lookup.get(crk) if crk in unique_b_row_cores else None
+                    )
+                    if a_hit is not None:
+                        shared_row_pairs.append((bcells, a_hit[1]))
+                used_rem_idx: set[int] = set()
+                for bh in pending_unnamed_b:
+                    paired_ah: str | None = None
+                    if shared_row_pairs:
+                        vec_b = [tuple(_extract_nums(bc.get(bh, []))) for bc, _ in shared_row_pairs]
+                        for r_idx, ah in enumerate(rem_a_headers):
+                            if r_idx in used_rem_idx:
+                                continue
+                            vec_a = [tuple(_extract_nums(ac.get(ah, []))) for _, ac in shared_row_pairs]
+                            if vec_b == vec_a:
+                                used_rem_idx.add(r_idx)
+                                paired_ah = ah
+                                break
+                    if paired_ah is not None:
+                        matched_cols.append((bh, paired_ah))
+                    elif not _covered_by_approved_loss(bh, approved_losses, allow_core=False):
+                        unapproved_dropped_columns.append({"table": b_name, "column": bh})
 
         for brk, bcells in b_rows.items():
             if not isinstance(bcells, dict):

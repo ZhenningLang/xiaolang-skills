@@ -1758,13 +1758,23 @@ class WalkthroughTest(unittest.TestCase):
                 vm.createContext(ctx);
                 vm.runInContext(jsCode, ctx);
                 const mdOptA = ctx.buildDecisionsMarkdown();
-                // Simulate clicking Option B radio (flat-preserving option -> must omit co-visibility trade-off!)
                 const forkCard = byId['sec-forks'].children[1];
+                const coVisBanner = forkCard.children.find(c => c.className === 'co-vis-warn');
+                const bannerOptADisplay = coVisBanner.style.display;
+                const bannerOptAText = coVisBanner.textContent;
                 const optList = forkCard.children.find(c => c.className === 'opt-list');
+                const optADetails = optList.children[0].children[1].children.map(c => c.textContent || '');
+                // Simulate clicking Option B radio (flat-preserving option -> must omit co-visibility trade-off AND hide coVisBanner!)
                 const optBRadio = optList.children[1].children[0];
                 optBRadio.onchange();
+                const bannerOptBDisplay = coVisBanner.style.display;
                 const mdOptB = ctx.buildDecisionsMarkdown();
-                process.stdout.write(JSON.stringify({ mdOptA, mdOptB }));
+                // Switch back to Option A then click Skip radio -> must also hide coVisBanner
+                optList.children[0].children[0].onchange();
+                const skipRadio = optList.children[optList.children.length - 1].children[0];
+                skipRadio.onchange();
+                const bannerSkipDisplay = coVisBanner.style.display;
+                process.stdout.write(JSON.stringify({ mdOptA, mdOptB, bannerOptADisplay, bannerOptAText, bannerOptBDisplay, bannerSkipDisplay, optADetails }));
                 """,
                 encoding="utf-8",
             )
@@ -1773,6 +1783,11 @@ class WalkthroughTest(unittest.TestCase):
             covis_js_out = json.loads(nr_covis.stdout)
             self.assertIn("同屏可见性代价: 22 个低频 TLS 证书", covis_js_out["mdOptA"])
             self.assertNotIn("同屏可见性代价:", covis_js_out["mdOptB"])
+            self.assertEqual(covis_js_out["bannerOptADisplay"], "block")
+            self.assertIn("22 个低频 TLS 证书", covis_js_out["bannerOptAText"])
+            self.assertEqual(covis_js_out["bannerOptBDisplay"], "none")
+            self.assertEqual(covis_js_out["bannerSkipDisplay"], "none")
+            self.assertTrue(any("选项共视代价：" in d for d in covis_js_out["optADetails"]))
 
             dec_from_js = self.run_dir / "decisions_from_js.md"
             dec_from_js.write_text(covis_js_out["mdOptA"], encoding="utf-8")
@@ -2434,9 +2449,15 @@ class WalkthroughTest(unittest.TestCase):
         self.assertEqual(self.run_cli("check-findings", "--dir", str(self.run_dir), "--findings", str(fpath)).returncode, 0)
         self.assertEqual(self.run_cli("build-report", "--dir", str(self.run_dir)).returncode, 0)
         opt_good_md = (self.run_dir / "report.md").read_text(encoding="utf-8")
+        opt_good_html = (self.run_dir / "report.html").read_text(encoding="utf-8")
         self.assertIn("同屏可见性代价: 在 Latency Matrix 中将 Q1 列收进抽屉后不再默认同屏展示", opt_good_md)
+        self.assertIn("在 Latency Matrix 中将 Q1 列收进抽屉后不再默认同屏展示", opt_good_html)
         pb_opt_good_a = self.run_cli("prototype-brief", "--dir", str(self.run_dir))
         self.assertEqual(pb_opt_good_a.returncode, 0, pb_opt_good_a.stderr)
+        opt_good_a_brief = Path(json.loads(pb_opt_good_a.stdout)["prototype_brief"]).read_text(encoding="utf-8")
+        self.assertIn("紧凑收窄列间距并增加横向滚动提示", opt_good_a_brief)
+        self.assertNotIn("拆出 Q1 列收进点击抽屉", opt_good_a_brief)
+        self.assertNotIn("将 Q1 列移出首屏主表", opt_good_a_brief)
         self.assertEqual(
             json.loads((self.run_dir / "prototype_contract.json").read_text(encoding="utf-8"))["approved_co_visibility_losses"],
             {},
@@ -2668,6 +2689,124 @@ class WalkthroughTest(unittest.TestCase):
             self.assertEqual(self.run_cli("prototype-brief", "--dir", str(self.run_dir), "--option", "F05:B").returncode, 0)
             e2e_fold_res = self.run_cli("reconcile-prototype", "--dir", str(self.run_dir), "--before", str(e2e_b), "--after", str(e2e_a_fold))
             self.assertEqual(e2e_fold_res.returncode, 0, e2e_fold_res.stdout + e2e_fold_res.stderr)
+
+            # Verify multi-column headerless shift, Order ID integer PK, pure-metric '#' table, tied Rank sorting, and group-qualified column coverage
+            edge_dom_js = self.run_dir / "test_edge_dom.js"
+            edge_dom_js.write_text(
+                f"""
+                const fs = require('fs');
+                const vm = require('vm');
+                const code = fs.readFileSync({json.dumps(str(snap_dom_js_path))}, 'utf8');
+                function evalTables(tableDefs) {{
+                  const h2s = tableDefs.map((d, i) => ({{ tagName: 'H2', innerText: d.heading, textContent: d.heading, closest: () => false, getBoundingClientRect: () => ({{width:400,height:30,top:100*i}}) }}));
+                  const tbls = tableDefs.map((d, i) => {{
+                    const theadTrs = (d.thead || []).map(row => ({{
+                      tagName: 'TR', closest: () => false, getBoundingClientRect: () => ({{width:600,height:24,top:100*i+30}}),
+                      querySelectorAll: () => row.map(cell => ({{ tagName: 'TH', innerText: cell.t, colSpan: cell.cs || 1, rowSpan: cell.rs || 1 }}))
+                    }}));
+                    const tbodyTrs = d.rows.map(r => ({{
+                      tagName: 'TR', closest: () => false, getBoundingClientRect: () => ({{width:600,height:24,top:100*i+60}}),
+                      querySelectorAll: () => r.map(v => ({{ tagName: 'TD', innerText: v, closest: () => false }}))
+                    }}));
+                    return {{
+                      tagName: 'TABLE', closest: () => false, parentElement: null, previousElementSibling: h2s[i],
+                      getBoundingClientRect: () => ({{width:600,height:100,top:100*i+30}}),
+                      querySelector: () => null,
+                      querySelectorAll: s => s === 'thead tr' ? theadTrs : (s === 'tbody tr' ? tbodyTrs : [])
+                    }};
+                  }});
+                  const ctx = {{
+                    window: {{
+                      location: {{ href: 'http://127.0.0.1:4173/' }}, innerWidth: 1440, innerHeight: 900,
+                      getComputedStyle: () => ({{ display: 'block', visibility: 'visible', opacity: '1', backgroundColor: 'rgb(255,255,255)', fontFamily: 'Inter', borderRadius: '4px', boxShadow: 'none' }})
+                    }},
+                    document: {{
+                      body: {{ innerHTML: '<main>ok</main>' }}, styleSheets: [],
+                      querySelectorAll: sel => sel === 'h1, h2, h3' ? h2s : (sel === 'table' ? tbls : [])
+                    }}
+                  }};
+                  return vm.runInNewContext(code, ctx);
+                }}
+                const beforeSnap = evalTables([
+                  {{ heading: 'Headerless Shift', thead: [], rows: [['', 'System Alpha', '52.0%', '12.0'], ['', 'System Beta', '48.0%', '15.0']] }},
+                  {{ heading: 'Order Ledger', thead: [[{{t:'Order ID'}}, {{t:'Status'}}, {{t:'Amount'}}]], rows: [['1001', 'Pending', '$50.0'], ['1002', 'Pending', '$80.0']] }},
+                  {{ heading: 'Pure Metric', thead: [[{{t:'#'}}, {{t:'Latency (p50)'}}, {{t:'Latency (p99)'}}]], rows: [['1', '12.4 ms', '28.0 ms'], ['2', '15.0 ms', '31.0 ms']] }},
+                  {{ heading: 'Tied Rank Board', thead: [[{{t:'Rank'}}, {{t:'Model'}}, {{t:'Score'}}]], rows: [['1', 'System Alpha', '90'], ['1', 'System Beta', '90'], ['3', 'System Gamma', '85']] }},
+                  {{ heading: 'Deep Group Matrix', thead: [
+                      [{{t:'Model', rs:3}}, {{t:'Bench', cs:3}}],
+                      [{{t:'IG Group', cs:2}}, {{t:'平台切片 (40)', cs:1}}],
+                      [{{t:'Strong@10'}}, {{t:'Sample Size'}}, {{t:'T3 小众 (9)'}}]
+                    ], rows: [['System Alpha', '52.0', '100', '41.0']] }}
+                ]);
+                const afterCleanSnap = evalTables([
+                  {{ heading: 'Headerless Shift', thead: [], rows: [['System Alpha', '52.0%', '12.0'], ['System Beta', '48.0%', '15.0']] }},
+                  {{ heading: 'Order Ledger', thead: [[{{t:'Order ID'}}, {{t:'Status'}}, {{t:'Amount'}}]], rows: [['1002', 'Pending', '$80.0'], ['1001', 'Pending', '$50.0']] }},
+                  {{ heading: 'Pure Metric', thead: [[{{t:'#'}}, {{t:'Latency (p50)'}}, {{t:'Latency (p99)'}}]], rows: [['1', '12.4 ms', '28.0 ms'], ['2', '15.0 ms', '31.0 ms']] }},
+                  {{ heading: 'Tied Rank Board', thead: [[{{t:'Rank'}}, {{t:'Model'}}, {{t:'Score'}}]], rows: [['1', 'System Beta', '90'], ['2', 'System Alpha', '90'], ['3', 'System Gamma', '85']] }},
+                  {{ heading: 'Deep Group Matrix', thead: [
+                      [{{t:'Model', rs:2}}, {{t:'IG Group', cs:1}}],
+                      [{{t:'Strong@10'}}]
+                    ], rows: [['System Alpha', '52.0']] }}
+                ]);
+                process.stdout.write(JSON.stringify({{ beforeSnap, afterCleanSnap }}));
+                """,
+                encoding="utf-8",
+            )
+            nr_edge = subprocess.run([node_bin, str(edge_dom_js)], capture_output=True, text=True)
+            self.assertEqual(nr_edge.returncode, 0, nr_edge.stderr)
+            edge_snaps = json.loads(nr_edge.stdout)
+            # Order ID must remain key_col_index == 0; Pure Metric must remain key_col_index == 0 so Latency (p50) is reconciled; Tied Rank must select Model (key_col_index == 1)
+            self.assertEqual(edge_snaps["beforeSnap"]["tables"][1]["key_col_index"], 0)
+            self.assertEqual(edge_snaps["beforeSnap"]["tables"][2]["key_col_index"], 0)
+            self.assertIn("Latency (p50)", edge_snaps["beforeSnap"]["tables"][2]["rows"]["1"])
+            self.assertEqual(edge_snaps["beforeSnap"]["tables"][3]["key_col_index"], 1)
+
+            edge_b_p = self.run_dir / "edge_before.json"
+            edge_a_p = self.run_dir / "edge_after_clean.json"
+            edge_b_p.write_text(json.dumps(edge_snaps["beforeSnap"], ensure_ascii=False), encoding="utf-8")
+            edge_a_p.write_text(json.dumps(edge_snaps["afterCleanSnap"], ensure_ascii=False), encoding="utf-8")
+
+            # Approve ONLY 'IG Group' -> 'Sample Size' AND unique 3-level leaf core 'T3 小众': should pass when Strong@10 stays!
+            r2_fork_payload["findings"][0]["co_visibility_loss"] = "在 IG Group 中将 Sample Size 列收进抽屉，并将 T3 小众 列收进次级面板"
+            fpath.write_text(json.dumps(r2_fork_payload, ensure_ascii=False), encoding="utf-8")
+            self.assertEqual(self.run_cli("check-findings", "--dir", str(self.run_dir), "--findings", str(fpath)).returncode, 0)
+            self.assertEqual(self.run_cli("prototype-brief", "--dir", str(self.run_dir), "--option", "F05:B").returncode, 0)
+            edge_ok_res = self.run_cli("reconcile-prototype", "--dir", str(self.run_dir), "--before", str(edge_b_p), "--after", str(edge_a_p))
+            self.assertEqual(edge_ok_res.returncode, 0, edge_ok_res.stdout + edge_ok_res.stderr)
+
+            # Now test blocking cases:
+            # (a) Dropping sibling 'IG Group / Strong@10' without approval (even though 'IG Group' was mentioned for 'Sample Size') MUST block!
+            # (b) Replacing 'IG Group / Strong@10' with 'YT Group / Strong@10' MUST block!
+            # (c) Dropping one of the two unnamed columns in Headerless Shift MUST report unapproved_dropped_columns!
+            # (d) Mutating 'Latency (p50)' in Pure Metric MUST report mutated_numbers!
+            edge_bad = json.loads(json.dumps(edge_snaps["afterCleanSnap"]))
+            edge_bad["tables"][0]["rows"]["System Alpha"] = {"col_1": ["12.0"]}
+            edge_bad["tables"][0]["rows"]["System Beta"] = {"col_1": ["15.0"]}
+            edge_bad["tables"][2]["rows"]["1"]["Latency (p50)"] = ["99.9"]
+            edge_bad["tables"][4]["headers"] = ["Model", "YT Group / Strong@10"]
+            edge_bad["tables"][4]["rows"]["System Alpha"] = {"YT Group / Strong@10": ["52.0"]}
+            edge_bad_p = self.run_dir / "edge_after_bad.json"
+            edge_bad_p.write_text(json.dumps(edge_bad, ensure_ascii=False), encoding="utf-8")
+            edge_bad_res = self.run_cli("reconcile-prototype", "--dir", str(self.run_dir), "--before", str(edge_b_p), "--after", str(edge_bad_p))
+            self.assertEqual(edge_bad_res.returncode, 1)
+            edge_bad_rep = json.loads(edge_bad_res.stdout)
+            dropped_cols_set = {(d["table"], d["column"]) for d in edge_bad_rep["unapproved_dropped_columns"]}
+            self.assertIn(("Headerless Shift", "col_2"), dropped_cols_set)
+            self.assertIn(("Deep Group Matrix", "Bench / IG Group / Strong@10"), dropped_cols_set)
+            self.assertTrue(any(m["table"] == "Pure Metric" and m["column"] == "Latency (p50)" for m in edge_bad_rep["mutated_numbers"]))
+
+            # Also verify Pass 1 exact match priority over Pass 3 leaf fallback: ['IG Group / Score', 'Score'] -> ['Score'] reports 'IG Group / Score' dropped!
+            p1_b = {"sections": [], "tables": [{"caption_or_heading": "Score Mix", "headers": ["Model", "IG Group / Score", "Score"], "key_col_index": 0, "row_count": 1, "rows": {"System Alpha": {"IG Group / Score": ["10"], "Score": ["95"]}}}]}
+            p1_a = {"sections": [], "tables": [{"caption_or_heading": "Score Mix", "headers": ["Model", "Score"], "key_col_index": 0, "row_count": 1, "rows": {"System Alpha": {"Score": ["95"]}}}]}
+            p1_b_p = self.run_dir / "p1_b.json"
+            p1_a_p = self.run_dir / "p1_a.json"
+            p1_b_p.write_text(json.dumps(p1_b), encoding="utf-8")
+            p1_a_p.write_text(json.dumps(p1_a), encoding="utf-8")
+            p1_res = self.run_cli("reconcile-prototype", "--dir", str(self.run_dir), "--before", str(p1_b_p), "--after", str(p1_a_p))
+            self.assertEqual(p1_res.returncode, 1)
+            p1_rep = json.loads(p1_res.stdout)
+            self.assertEqual(p1_rep["unapproved_dropped_columns"], [{"table": "Score Mix", "column": "IG Group / Score"}])
+            self.assertEqual(p1_rep["mutated_numbers"], [])
 
 
 if __name__ == "__main__":
