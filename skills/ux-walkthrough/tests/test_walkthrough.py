@@ -2374,20 +2374,19 @@ class WalkthroughTest(unittest.TestCase):
         self.assertNotEqual(bad_dir_res.returncode, 0)
         self.assertFalse((bogus_dir / ".state.lock").exists())
 
-        # Execute SNAPSHOT_EXTRACTOR_JS (--include-dom-export) in Node mock DOM covering multi-row colspan thead (including duplicate leaf sub-columns across groups), empty first checkbox cell, duplicate entity row #2, canvas, virtualized list, and cross-origin stylesheet SecurityError, THEN feed extracted snapshots end-to-end into reconcile-prototype (R2 F1..F6, F8)
-        # First verify R2 F1, F2, F3, F8 contracts on Gate 5 + normalize_finding_for_decision + prototype-brief:
+        # First verify R2/R3 contracts on Gate 5 + normalize_finding_for_decision + prototype-brief:
+        # Omitting needs_owner_decision (None, not False) when decision_options[1].co_visibility_loss is non-empty MUST fail specifically on co_visibility_loss rule (R3 F4)
         opt_only_bad = {
             "audit_overrides": [],
             "preserved_good_designs": [],
             "findings": [
                 {
                     "id": "F09",
-                    "title": "Option-level loss with needs_owner_decision=false must fail",
+                    "title": "Option-level loss without needs_owner_decision=true must fail",
                     "severity": "medium",
-                    "needs_owner_decision": False,
                     "co_visibility_loss": "",
                     "decision_options": [
-                        {"id": "A", "label": "Keep flat", "co_visibility_loss": "", "recommended": True},
+                        {"id": "A", "label": "Tighten cell padding", "recommended": True},
                         {"id": "B", "label": "Split tabs", "co_visibility_loss": "Loses side-by-side comparison", "recommended": False},
                     ],
                     "evidence_type": "step",
@@ -2399,9 +2398,51 @@ class WalkthroughTest(unittest.TestCase):
             ],
         }
         fpath.write_text(json.dumps(opt_only_bad, ensure_ascii=False), encoding="utf-8")
-        self.assertNotEqual(self.run_cli("check-findings", "--dir", str(self.run_dir), "--findings", str(fpath)).returncode, 0)
+        opt_bad_res = self.run_cli("check-findings", "--dir", str(self.run_dir), "--findings", str(fpath))
+        self.assertNotEqual(opt_bad_res.returncode, 0)
+        self.assertIn("non-empty 'co_visibility_loss'", opt_bad_res.stdout)
 
-        # Negated flat option ('保持平铺，不拆页签') with explicit co_visibility_loss='' and omitted fix_proposal/replaces_or_demotes MUST NOT clear sibling split option's inherited co_visibility_loss, MUST NOT leak top-level split/demote text when Option A is chosen, and non-hide_advanced co_visibility_loss fork MUST appear in unconfirmed_hide_fork_ids!
+        # Positive option-level co_visibility_loss (top-level='', Option B has explicit loss, Option A omits co_visibility_loss and uses neutral wording '紧凑收窄列间距'):
+        # Option A must default eff_cv='' (R3 F3), report.md & report.html must render Option B's option-level trade-off, and Option A must NOT leak top-level split directive even with compound wording!
+        opt_level_good = {
+            "audit_overrides": [],
+            "preserved_good_designs": [],
+            "findings": [
+                {
+                    "id": "F05",
+                    "title": "宽表列收纳或紧凑平铺",
+                    "severity": "high",
+                    "needs_owner_decision": True,
+                    "co_visibility_loss": "",
+                    "decision_question": "如何处理宽表 Q1 季度列？",
+                    "decision_options": [
+                        {"id": "A", "label": "紧凑收窄列间距并增加横向滚动提示", "recommended": True},
+                        {"id": "B", "label": "将 Q1 列收进二级抽屉", "co_visibility_loss": "在 Latency Matrix 中将 Q1 列收进抽屉后不再默认同屏展示", "recommended": False},
+                    ],
+                    "evidence_type": "step",
+                    "evidence_id": "S01",
+                    "what_user_experienced": "右缘微切",
+                    "action_type": "rearrange_to_hand",
+                    "promotes_to_primary_viewport": True,
+                    "fills_missing_state": False,
+                    "replaces_or_demotes": "将 Q1 列移出首屏主表",
+                    "fix_proposal": "拆出 Q1 列收进点击抽屉",
+                }
+            ],
+        }
+        fpath.write_text(json.dumps(opt_level_good, ensure_ascii=False), encoding="utf-8")
+        self.assertEqual(self.run_cli("check-findings", "--dir", str(self.run_dir), "--findings", str(fpath)).returncode, 0)
+        self.assertEqual(self.run_cli("build-report", "--dir", str(self.run_dir)).returncode, 0)
+        opt_good_md = (self.run_dir / "report.md").read_text(encoding="utf-8")
+        self.assertIn("同屏可见性代价: 在 Latency Matrix 中将 Q1 列收进抽屉后不再默认同屏展示", opt_good_md)
+        pb_opt_good_a = self.run_cli("prototype-brief", "--dir", str(self.run_dir))
+        self.assertEqual(pb_opt_good_a.returncode, 0, pb_opt_good_a.stderr)
+        self.assertEqual(
+            json.loads((self.run_dir / "prototype_contract.json").read_text(encoding="utf-8"))["approved_co_visibility_losses"],
+            {},
+        )
+
+        # Compound negated flat option ('不拆页签切换') with explicit co_visibility_loss='' and omitted fix_proposal/replaces_or_demotes MUST NOT clear sibling split option's inherited co_visibility_loss, and MUST NOT leak top-level split/demote text when Option A is chosen (R3 F3)!
         r2_fork_payload = {
             "audit_overrides": [],
             "preserved_good_designs": [],
@@ -2414,7 +2455,7 @@ class WalkthroughTest(unittest.TestCase):
                     "co_visibility_loss": "在 Latency Matrix 中将 Q1 列收进抽屉后不再默认同屏展示",
                     "decision_question": "如何处理宽表 Q1 季度列？",
                     "decision_options": [
-                        {"id": "A", "label": "保持平铺，不拆页签，仅收紧列间距", "co_visibility_loss": "", "recommended": True},
+                        {"id": "A", "label": "收紧列内边距，不拆页签切换", "co_visibility_loss": "", "recommended": True},
                         {"id": "B", "label": "将 Q1 列收进二级抽屉", "recommended": False},
                     ],
                     "evidence_type": "step",
@@ -2446,7 +2487,7 @@ class WalkthroughTest(unittest.TestCase):
         pb_r2_def = self.run_cli("prototype-brief", "--dir", str(self.run_dir))
         self.assertEqual(pb_r2_def.returncode, 0, pb_r2_def.stderr)
         r2_def_brief = Path(json.loads(pb_r2_def.stdout)["prototype_brief"]).read_text(encoding="utf-8")
-        self.assertIn("保持平铺，不拆页签", r2_def_brief)
+        self.assertIn("收紧列内边距，不拆页签切换", r2_def_brief)
         self.assertNotIn("拆出 Q1 列收进点击抽屉", r2_def_brief)
         self.assertNotIn("将 Q1 列移出首屏主表", r2_def_brief)
         self.assertNotIn("静默删除", r2_def_brief)
@@ -2457,7 +2498,7 @@ class WalkthroughTest(unittest.TestCase):
         r2_b_contract = json.loads((self.run_dir / "prototype_contract.json").read_text(encoding="utf-8"))
         self.assertIn("Q1", r2_b_contract["approved_co_visibility_losses"]["F05"])
 
-        # Verify F5: co_visibility_loss mentioning 'Latency Matrix' and 2-char ASCII 'Q1' exempts ONLY 'Q1', while STILL blocking unapproved drop of 'Latency (p99)' or row 'System Beta'!
+        # Verify F5 + R3 F4: co_visibility_loss mentioning 'Latency Matrix' and 2-char ASCII 'Q1' exempts ONLY 'Q1', while STILL blocking unapproved drop of 'Latency (p99)' and row 'System Beta' on an otherwise clean snapshot (with Leaderboard: B and Quota untouched)!
         f5_before = json.loads(json.dumps(sib_before))
         f5_before["tables"][0]["headers"].append("Q1")
         f5_before["tables"][0]["rows"]["System Alpha"]["Q1"] = ["88"]
@@ -2472,11 +2513,19 @@ class WalkthroughTest(unittest.TestCase):
             self.run_cli("reconcile-prototype", "--dir", str(self.run_dir), "--before", str(f5_b_p), "--after", str(f5_ok_p)).returncode,
             0,
         )
-        # Also dropping Latency (p99) or System Beta in Latency Matrix MUST STILL BLOCK (no whole-table over-exemption!)
-        self.assertEqual(
-            self.run_cli("reconcile-prototype", "--dir", str(self.run_dir), "--before", str(f5_b_p), "--after", str(sib_a_p)).returncode,
-            1,
-        )
+        # Clean snapshot keeping Leaderboard: B and unmutated Quota, ONLY dropping Q1 (approved) + Latency (p99) (unapproved) + System Beta (unapproved) MUST block specifically on column & row!
+        f5_isolated_bad = json.loads(json.dumps(sib_before))
+        f5_isolated_bad["tables"][0]["headers"] = ["Service", "Latency (p50)", "Quota"]
+        f5_isolated_bad["tables"][0]["rows"] = {"System Alpha": {"Latency (p50)": ["12"], "Quota": []}}
+        f5_iso_bad_p = self.run_dir / "f5_iso_bad.json"
+        f5_iso_bad_p.write_text(json.dumps(f5_isolated_bad), encoding="utf-8")
+        f5_iso_res = self.run_cli("reconcile-prototype", "--dir", str(self.run_dir), "--before", str(f5_b_p), "--after", str(f5_iso_bad_p))
+        self.assertEqual(f5_iso_res.returncode, 1)
+        f5_iso_rep = json.loads(f5_iso_res.stdout)
+        self.assertEqual(f5_iso_rep["unapproved_dropped_sections"], [])
+        self.assertEqual(f5_iso_rep["mutated_numbers"], [])
+        self.assertEqual(f5_iso_rep["unapproved_dropped_columns"], [{"table": "Latency Matrix", "column": "Latency (p99)"}])
+        self.assertEqual(f5_iso_rep["unapproved_dropped_rows"], [{"table": "Latency Matrix", "row": "System Beta"}])
 
         r2_fork_payload["findings"][0]["decision_options"][0]["recommended"] = False
         r2_fork_payload["findings"][0]["decision_options"][1]["recommended"] = True
@@ -2492,35 +2541,52 @@ class WalkthroughTest(unittest.TestCase):
                 const fs = require('fs');
                 const vm = require('vm');
                 const code = fs.readFileSync({json.dumps(str(snap_dom_js_path))}, 'utf8');
-                function runDom(dropCheckboxCol, mutateGroup1Score) {{
+                function runDom(mode) {{
+                  const dropCheckboxCol = mode !== 'baseline';
+                  const swapEntities = mode === 'swap_entities';
+                  const foldGroupB = mode === 'fold_group_b';
                   const protoBtn = {{ tagName: 'BUTTON', innerText: 'Preview Toggle', closest: sel => true, getBoundingClientRect: () => ({{width:80,height:24,top:10}}) }};
                   const h2 = {{ tagName: 'H2', innerText: '受众预测 v0.1', textContent: '受众预测 v0.1', closest: () => false, getBoundingClientRect: () => ({{width:400,height:32,top:120}}) }};
                   const tdCb = {{ tagName: 'TD', innerText: '', closest: () => false }};
-                  const td0 = {{ tagName: 'TD', innerText: 'System Alpha', closest: () => false }};
-                  const tdRank = {{ tagName: 'TD', innerText: '1', closest: () => false }};
-                  const td1 = {{ tagName: 'TD', innerText: mutateGroup1Score ? '11.0%' : '52.0%', closest: () => false }};
-                  const td2 = {{ tagName: 'TD', innerText: '32.0%', closest: () => false }};
-                  const row1Cells = dropCheckboxCol ? [td0, tdRank, td1, td2] : [tdCb, td0, tdRank, td1, td2];
-                  const td0Dup = {{ tagName: 'TD', innerText: 'System Alpha', closest: () => false }};
+                  const tdRank1 = {{ tagName: 'TD', innerText: '1', closest: () => false }};
                   const tdRank2 = {{ tagName: 'TD', innerText: '2', closest: () => false }};
-                  const td1Dup = {{ tagName: 'TD', innerText: '48.0%', closest: () => false }};
-                  const td2Dup = {{ tagName: 'TD', innerText: '30.0%', closest: () => false }};
-                  const row2Cells = dropCheckboxCol ? [td0Dup, tdRank2, td1Dup, td2Dup] : [tdCb, td0Dup, tdRank2, td1Dup, td2Dup];
-                  const tr1 = {{ tagName: 'TR', closest: () => false, getBoundingClientRect: () => ({{width:600,height:30,top:200}}), querySelectorAll: () => row1Cells }};
-                  const tr2 = {{ tagName: 'TR', closest: () => false, getBoundingClientRect: () => ({{width:600,height:30,top:230}}), querySelectorAll: () => row2Cells }};
-                  const thCorner = {{ tagName: 'TH', innerText: '', colSpan: dropCheckboxCol ? 1 : 2, rowSpan: 2 }};
-                  const thRank = {{ tagName: 'TH', innerText: 'Tier', colSpan: 1, rowSpan: 2 }};
+                  const tdRank3 = {{ tagName: 'TD', innerText: '3', closest: () => false }};
+                  const tdEnt1 = {{ tagName: 'TD', innerText: swapEntities ? 'System Beta' : 'System Alpha', closest: () => false }};
+                  const tdEnt2 = {{ tagName: 'TD', innerText: swapEntities ? 'System Alpha' : 'System Beta', closest: () => false }};
+                  const tdEnt3 = {{ tagName: 'TD', innerText: 'System Alpha', closest: () => false }};
+                  const td1a = {{ tagName: 'TD', innerText: '52.0%', closest: () => false }};
+                  const td2a = {{ tagName: 'TD', innerText: '32.0%', closest: () => false }};
+                  const td1b = {{ tagName: 'TD', innerText: '49.5%', closest: () => false }};
+                  const td2b = {{ tagName: 'TD', innerText: '31.5%', closest: () => false }};
+                  const td1c = {{ tagName: 'TD', innerText: '48.0%', closest: () => false }};
+                  const td2c = {{ tagName: 'TD', innerText: '30.0%', closest: () => false }};
+                  const buildCells = (rk, ent, c1, c2) => {{
+                    const core = foldGroupB ? [rk, ent, c1] : [rk, ent, c1, c2];
+                    return dropCheckboxCol ? core : [tdCb, ...core];
+                  }};
+                  const tr1 = {{ tagName: 'TR', closest: () => false, getBoundingClientRect: () => ({{width:600,height:30,top:200}}), querySelectorAll: () => buildCells(tdRank1, tdEnt1, td1a, td2a) }};
+                  const tr2 = {{ tagName: 'TR', closest: () => false, getBoundingClientRect: () => ({{width:600,height:30,top:230}}), querySelectorAll: () => buildCells(tdRank2, tdEnt2, td1b, td2b) }};
+                  const tr3 = {{ tagName: 'TR', closest: () => false, getBoundingClientRect: () => ({{width:600,height:30,top:260}}), querySelectorAll: () => buildCells(tdRank3, tdEnt3, td1c, td2c) }};
+                  const thCorner = {{ tagName: 'TH', innerText: '', colSpan: dropCheckboxCol ? 0 : 1, rowSpan: 2 }};
+                  const thRank = {{ tagName: 'TH', innerText: '#', colSpan: 1, rowSpan: 2 }};
+                  const thEnt = {{ tagName: 'TH', innerText: 'Model', colSpan: 1, rowSpan: 2 }};
                   const thGroupA = {{ tagName: 'TH', innerText: 'IG Group', colSpan: 1, rowSpan: 1 }};
                   const thGroupB = {{ tagName: 'TH', innerText: 'YT Group', colSpan: 1, rowSpan: 1 }};
                   const thDupLeafA = {{ tagName: 'TH', innerText: 'Strong@10', colSpan: 1, rowSpan: 1 }};
                   const thDupLeafB = {{ tagName: 'TH', innerText: 'Strong@10', colSpan: 1, rowSpan: 1 }};
-                  const theadTr0 = {{ tagName: 'TR', closest: () => false, getBoundingClientRect: () => ({{width:600,height:24,top:150}}), querySelectorAll: () => [thCorner, thRank, thGroupA, thGroupB] }};
-                  const theadTr1 = {{ tagName: 'TR', closest: () => false, getBoundingClientRect: () => ({{width:600,height:24,top:174}}), querySelectorAll: () => [thDupLeafA, thDupLeafB] }};
+                  const row0Ths = [
+                    ...(dropCheckboxCol ? [] : [thCorner]),
+                    thRank, thEnt, thGroupA,
+                    ...(foldGroupB ? [] : [thGroupB])
+                  ];
+                  const row1Ths = foldGroupB ? [thDupLeafA] : [thDupLeafA, thDupLeafB];
+                  const theadTr0 = {{ tagName: 'TR', closest: () => false, getBoundingClientRect: () => ({{width:600,height:24,top:150}}), querySelectorAll: () => row0Ths }};
+                  const theadTr1 = {{ tagName: 'TR', closest: () => false, getBoundingClientRect: () => ({{width:600,height:24,top:174}}), querySelectorAll: () => row1Ths }};
                   const tbl = {{
                     tagName: 'TABLE', closest: () => false, parentElement: null, previousElementSibling: h2,
                     getBoundingClientRect: () => ({{width:600,height:120,top:180}}),
                     querySelector: s => null,
-                    querySelectorAll: s => s === 'thead tr' ? [theadTr0, theadTr1] : (s === 'tbody tr' ? [tr1, tr2] : [])
+                    querySelectorAll: s => s === 'thead tr' ? [theadTr0, theadTr1] : (s === 'tbody tr' ? [tr1, tr2, tr3] : [])
                   }};
                   const canvasEl = {{ tagName: 'CANVAS', closest: () => false, getBoundingClientRect: () => ({{width:300,height:200,top:350}}) }};
                   const virtEl = {{ tagName: 'DIV', closest: () => false, getBoundingClientRect: () => ({{width:500,height:300,top:580}}) }};
@@ -2551,9 +2617,10 @@ class WalkthroughTest(unittest.TestCase):
                   return vm.runInNewContext(code, ctx);
                 }}
                 process.stdout.write(JSON.stringify({{
-                  before: runDom(false, false),
-                  afterCleanNoCheckbox: runDom(true, false),
-                  afterMutatedGroup1: runDom(true, true)
+                  before: runDom('baseline'),
+                  afterCleanNoCheckbox: runDom('clean'),
+                  afterSwappedEntities: runDom('swap_entities'),
+                  afterFoldedGroupB: runDom('fold_group_b')
                 }}));
                 """,
                 encoding="utf-8",
@@ -2563,8 +2630,8 @@ class WalkthroughTest(unittest.TestCase):
             dom_snaps = json.loads(nr.stdout)
             snap_out = dom_snaps["before"]
             self.assertEqual(snap_out["sections"][0]["heading"], "受众预测 v0.1")
-            self.assertEqual(snap_out["tables"][0]["key_col_index"], 1)
-            # Multi-row colspan duplicate leaf sub-columns MUST be disambiguated by parent group, and duplicate entity row #2 preserved!
+            # Leading blank checkbox (col 0) AND leading sequential '#' rank (col 1) are skipped so Model (col 2) is key_col_index!
+            self.assertEqual(snap_out["tables"][0]["key_col_index"], 2)
             self.assertEqual(snap_out["tables"][0]["rows"]["System Alpha"]["IG Group / Strong@10"], ["52.0"])
             self.assertEqual(snap_out["tables"][0]["rows"]["System Alpha"]["YT Group / Strong@10"], ["32.0"])
             self.assertEqual(snap_out["tables"][0]["rows"]["System Alpha #2"]["IG Group / Strong@10"], ["48.0"])
@@ -2575,18 +2642,32 @@ class WalkthroughTest(unittest.TestCase):
             unver_kinds = {u["kind"] for u in snap_out["unverifiable_regions"]}
             self.assertEqual(unver_kinds, {"canvas", "virtual_list", "cross_origin_stylesheet"})
 
-            # End-to-end reconcile-prototype on real Node-extracted snapshots: removing empty checkbox col_0 passes (exit 0), while mutating IG Group / Strong@10 blocks (exit 1)!
+            # End-to-end reconcile-prototype on real Node-extracted snapshots:
+            # 1) Removing empty checkbox col_0 passes (exit 0)
+            # 2) Swapping System Alpha & System Beta names under leading rank column '#' MUST block (exit 1, R3 F1)
+            # 3) Folding YT Group when approved in co_visibility_loss MUST keep IG Group / Strong@10 wire-format stable and pass (exit 0, R3 F2)
             e2e_b = self.run_dir / "e2e_before.json"
             e2e_a_ok = self.run_dir / "e2e_after_ok.json"
-            e2e_a_bad = self.run_dir / "e2e_after_bad.json"
+            e2e_a_swap = self.run_dir / "e2e_after_swap.json"
+            e2e_a_fold = self.run_dir / "e2e_after_fold.json"
             e2e_b.write_text(json.dumps(dom_snaps["before"], ensure_ascii=False), encoding="utf-8")
             e2e_a_ok.write_text(json.dumps(dom_snaps["afterCleanNoCheckbox"], ensure_ascii=False), encoding="utf-8")
-            e2e_a_bad.write_text(json.dumps(dom_snaps["afterMutatedGroup1"], ensure_ascii=False), encoding="utf-8")
+            e2e_a_swap.write_text(json.dumps(dom_snaps["afterSwappedEntities"], ensure_ascii=False), encoding="utf-8")
+            e2e_a_fold.write_text(json.dumps(dom_snaps["afterFoldedGroupB"], ensure_ascii=False), encoding="utf-8")
+
             e2e_ok_res = self.run_cli("reconcile-prototype", "--dir", str(self.run_dir), "--before", str(e2e_b), "--after", str(e2e_a_ok))
             self.assertEqual(e2e_ok_res.returncode, 0, e2e_ok_res.stdout + e2e_ok_res.stderr)
-            e2e_bad_res = self.run_cli("reconcile-prototype", "--dir", str(self.run_dir), "--before", str(e2e_b), "--after", str(e2e_a_bad))
-            self.assertEqual(e2e_bad_res.returncode, 1)
-            self.assertIn("IG Group / Strong@10", json.dumps(json.loads(e2e_bad_res.stdout)["mutated_numbers"]))
+
+            e2e_swap_res = self.run_cli("reconcile-prototype", "--dir", str(self.run_dir), "--before", str(e2e_b), "--after", str(e2e_a_swap))
+            self.assertEqual(e2e_swap_res.returncode, 1)
+            self.assertIn("52.0", json.dumps(json.loads(e2e_swap_res.stdout)["mutated_numbers"]))
+
+            r2_fork_payload["findings"][0]["co_visibility_loss"] = "将 YT Group 列收进次级页签"
+            fpath.write_text(json.dumps(r2_fork_payload, ensure_ascii=False), encoding="utf-8")
+            self.assertEqual(self.run_cli("check-findings", "--dir", str(self.run_dir), "--findings", str(fpath)).returncode, 0)
+            self.assertEqual(self.run_cli("prototype-brief", "--dir", str(self.run_dir), "--option", "F05:B").returncode, 0)
+            e2e_fold_res = self.run_cli("reconcile-prototype", "--dir", str(self.run_dir), "--before", str(e2e_b), "--after", str(e2e_a_fold))
+            self.assertEqual(e2e_fold_res.returncode, 0, e2e_fold_res.stdout + e2e_fold_res.stderr)
 
 
 if __name__ == "__main__":

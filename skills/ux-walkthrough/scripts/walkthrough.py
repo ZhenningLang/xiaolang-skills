@@ -1512,12 +1512,14 @@ def normalize_finding_for_decision(f: dict, lang: str) -> dict:
                     eff_cv = co_vis_str if no["id"] in matching_top_ids else ""
                 elif flat_preserve:
                     eff_cv = ""
-                elif any_nonempty_explicit_cv and not co_vis_str:
+                elif any_nonempty_explicit_cv:
                     eff_cv = ""
                 else:
                     eff_cv = co_vis_str
 
                 if no["keep_current"] or no["preserves_co_visibility"]:
+                    inherits_top = False
+                elif co_vis_str and not eff_cv:
                     inherits_top = False
                 elif matching_top_ids:
                     inherits_top = no["id"] in matching_top_ids
@@ -2796,11 +2798,7 @@ SNAPSHOT_EXTRACTOR_JS = """(() => {
       }
       const merged = colChains.map((chain, c) => {
         if (!chain.length) return 'col_' + c;
-        const leaf = chain[chain.length - 1];
-        if (leafCounts[leaf.toLowerCase()] > 1 && chain.length > 1) {
-          return chain.join(' / ');
-        }
-        return leaf;
+        return chain.length > 1 ? chain.join(' / ') : chain[0];
       });
       if (merged.some(h => !/^col_\\d+$/.test(h))) headers = dedupeHeaders(merged);
     } else {
@@ -2829,11 +2827,20 @@ SNAPSHOT_EXTRACTOR_JS = """(() => {
       parsedRows.push(cells);
     }
     let keyCol = 0;
+    const isRankOnly = colIdx => parsedRows.every(r => /^#?\\d+\\.?$/.test(r[colIdx] || ''));
+    const isSeqRankIndex = colIdx => {
+      const h = (headers[colIdx] || '').toLowerCase();
+      const rankHdr = !h || /^col_\\d+$/.test(h) || /^(?:#|no\\.?|rank|排名|序号|名次)$/.test(h);
+      return rankHdr && parsedRows.every((r, idx) => (r[colIdx] || '').replace(/^#|\\.?$/g, '') === String(idx + 1));
+    };
     if (parsedRows.length > 0) {
       const maxC = parsedRows.reduce((m, r) => Math.max(m, r.length), 0);
       for (let c = 0; c < maxC; c++) {
         const nonEmpty = parsedRows.filter(r => Boolean(r[c])).length;
         if (nonEmpty === 0) continue;
+        if (isRankOnly(c) && c + 1 < maxC && parsedRows.some(r => Boolean(r[c + 1]) && !/^#?\\d+\\.?$/.test(r[c + 1]))) {
+          continue;
+        }
         keyCol = c;
         break;
       }
@@ -2848,7 +2855,8 @@ SNAPSHOT_EXTRACTOR_JS = """(() => {
       for (let c = 0; c < cells.length; c++) {
         if (c === keyCol) continue;
         const colName = headers[c] || ('col_' + c);
-        if (c < keyCol && /^col_\\d+$/.test(colName) && !cells[c]) continue;
+        if (c < keyCol && !cells[c] && /^col_\\d+$/.test(colName)) continue;
+        if (c < keyCol && isSeqRankIndex(c)) continue;
         cellMap[colName] = nums(cells[c]);
       }
       rowsObj[rKey] = cellMap;
@@ -3198,7 +3206,7 @@ def cmd_reconcile_prototype(args: argparse.Namespace) -> int:
                 for cidx, bh in enumerate(raw_b_headers)
                 if cidx != b_key_col
                 and bh
-                and not (cidx < b_key_col and re.fullmatch(r"col_\d+", bh) and bh not in b_cell_cols)
+                and not (cidx < b_key_col and bh not in b_cell_cols)
             ]
         else:
             seen_b_cols: list[str] = []
@@ -3225,7 +3233,7 @@ def cmd_reconcile_prototype(args: argparse.Namespace) -> int:
                 for cidx, ah in enumerate(full_a_headers)
                 if cidx != a_key_col
                 and ah
-                and not (cidx < a_key_col and re.fullmatch(r"col_\d+", ah) and ah not in a_cell_cols)
+                and not (cidx < a_key_col and ah not in a_cell_cols)
             ]
         else:
             data_a_headers = []
@@ -3239,29 +3247,90 @@ def cmd_reconcile_prototype(args: argparse.Namespace) -> int:
         raw_a_headers = list(data_a_headers)
         unique_b_col_cores = _unique_cores(data_b_headers)
         unique_a_col_cores = _unique_cores(raw_a_headers)
-        a_header_norm_map: dict[str, str] = {_norm_label(ah): ah for ah in raw_a_headers}
-        a_header_core_map: dict[str, str] = {
-            _core_label(ah): ah for ah in raw_a_headers if _core_label(ah) in unique_a_col_cores
-        }
 
+        def _leaf_col(h: str) -> str:
+            return _norm_label(h.rsplit(" / ", 1)[-1]) if " / " in h else _norm_label(h)
+
+        def _col_covered(col_h: str, allow_core_match: bool) -> bool:
+            if _covered_by_approved_loss(col_h, approved_losses, allow_core=allow_core_match):
+                return True
+            if " / " in col_h:
+                grp, leaf = col_h.split(" / ", 1)
+                if _covered_by_approved_loss(grp, approved_losses, allow_core=False):
+                    return True
+                if [_leaf_col(x) for x in data_b_headers].count(_norm_label(leaf)) == 1:
+                    if _covered_by_approved_loss(leaf, approved_losses, allow_core=False):
+                        return True
+            return False
+
+        b_leaf_counts: dict[str, int] = {}
+        for bh in data_b_headers:
+            lf = _leaf_col(bh)
+            b_leaf_counts[lf] = b_leaf_counts.get(lf, 0) + 1
+        a_leaf_counts: dict[str, int] = {}
+        for ah in raw_a_headers:
+            lf = _leaf_col(ah)
+            a_leaf_counts[lf] = a_leaf_counts.get(lf, 0) + 1
+
+        used_a_headers: set[str] = set()
         matched_cols: list[tuple[str, str]] = []
-        for pos_idx, bh in enumerate(data_b_headers):
+        pending_unnamed_b: list[str] = []
+
+        for bh in data_b_headers:
+            if re.fullmatch(r"col_\d+", bh):
+                pending_unnamed_b.append(bh)
+                continue
             nbh = _norm_label(bh)
             cbh = _core_label(bh)
+            lbh = _leaf_col(bh)
             allow_col_core = cbh in unique_b_col_cores
-            ah_match = a_header_norm_map.get(nbh) or (a_header_core_map.get(cbh) if allow_col_core else None)
-            if (
-                ah_match is None
-                and re.fullmatch(r"col_\d+", bh)
-                and len(data_a_headers) == len(data_b_headers)
-                and pos_idx < len(data_a_headers)
-            ):
-                ah_match = data_a_headers[pos_idx]
-            if ah_match is None:
-                if not _covered_by_approved_loss(bh, approved_losses, allow_core=allow_col_core):
-                    unapproved_dropped_columns.append({"table": b_name, "column": bh})
-            else:
+            ah_match: str | None = None
+            for ah in raw_a_headers:
+                if ah in used_a_headers:
+                    continue
+                if _norm_label(ah) == nbh:
+                    ah_match = ah
+                    break
+            if ah_match is None and allow_col_core:
+                for ah in raw_a_headers:
+                    if ah in used_a_headers:
+                        continue
+                    if _core_label(ah) == cbh and cbh in unique_a_col_cores:
+                        ah_match = ah
+                        break
+            if ah_match is None and not _col_covered(bh, allow_col_core):
+                if b_leaf_counts.get(lbh, 0) == 1 or a_leaf_counts.get(lbh, 0) == 1:
+                    for ah in raw_a_headers:
+                        if ah in used_a_headers:
+                            continue
+                        if (" / " in bh or " / " in ah) and _leaf_col(ah) == lbh and a_leaf_counts.get(lbh, 0) == 1:
+                            ah_match = ah
+                            break
+            if ah_match is not None:
+                used_a_headers.add(ah_match)
                 matched_cols.append((bh, ah_match))
+            elif not _col_covered(bh, allow_col_core):
+                unapproved_dropped_columns.append({"table": b_name, "column": bh})
+
+        still_unmatched_unnamed: list[str] = []
+        for bh in pending_unnamed_b:
+            nbh = _norm_label(bh)
+            exact_unnamed = next((ah for ah in raw_a_headers if ah not in used_a_headers and _norm_label(ah) == nbh), None)
+            if exact_unnamed is not None:
+                used_a_headers.add(exact_unnamed)
+                matched_cols.append((bh, exact_unnamed))
+            else:
+                still_unmatched_unnamed.append(bh)
+
+        rem_a_headers = [ah for ah in raw_a_headers if ah not in used_a_headers]
+        if still_unmatched_unnamed and len(still_unmatched_unnamed) == len(rem_a_headers):
+            for bh, ah in zip(still_unmatched_unnamed, rem_a_headers):
+                used_a_headers.add(ah)
+                matched_cols.append((bh, ah))
+        else:
+            for bh in still_unmatched_unnamed:
+                if not _covered_by_approved_loss(bh, approved_losses, allow_core=False):
+                    unapproved_dropped_columns.append({"table": b_name, "column": bh})
 
         b_row_keys = [str(k) for k in b_rows.keys()]
         a_row_keys = [str(k) for k in a_rows.keys() if isinstance(a_rows.get(k), dict)]

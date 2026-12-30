@@ -358,12 +358,12 @@ if (!forkFindings.length) {
     if (f.one_line_summary && f.decision_question && f.one_line_summary !== f.decision_question) {
       card.appendChild(el('p', (zh ? '背景摘要：' : 'Context: ') + f.title + ' — ' + f.one_line_summary, 'fork-sub'));
     }
+    const distinctOptLosses = new Set(opts.map(o => optCoVis(o)));
     const coVisBanner = el('div', '', 'co-vis-warn');
     const syncCoVisBanner = () => {
-      const activeLoss = decisions[f.id].status === 'accept'
+      const displayLoss = decisions[f.id].status === 'accept'
         ? (decisions[f.id].coVisLoss || '')
         : '';
-      const displayLoss = activeLoss || String(f.co_visibility_loss || '').trim();
       if (displayLoss) {
         coVisBanner.style.display = 'block';
         coVisBanner.textContent = (zh ? '同屏可见性代价：' : 'Co-visibility trade-off: ') + displayLoss;
@@ -415,7 +415,7 @@ if (!forkFindings.length) {
         body.appendChild(el('div', o.fix_proposal, 'opt-detail'));
       }
       const thisOptLoss = optCoVis(o);
-      if (thisOptLoss && thisOptLoss !== String(f.co_visibility_loss || '').trim()) {
+      if (thisOptLoss && (distinctOptLosses.size > 1 || thisOptLoss !== String(f.co_visibility_loss || '').trim())) {
         const lossEl = el('div', (zh ? '选项共视代价：' : 'Option co-visibility trade-off: ') + thisOptLoss, 'opt-detail');
         lossEl.style.color = '#92400e';
         body.appendChild(lossEl);
