@@ -3,7 +3,7 @@ direction: down
 
 inp: "输入：活页面网址（或截图包）+ 用户任务目标\n（适用：任务型 Web 应用、表单配置、后台管理与监控看板）" { class: box }
 
-setup: "1. 黑盒定靶与跑前确认（默认纯文本 4 行表，可选本地网页；绝不读源码）\n锁定：样本模式（多样本或单样本页）· 已定业务规则\n角色与账号槽位（共享测试后端自动改串行重置）· 只读操作边界" { class: decision }
+setup: "1. 黑盒定靶与跑前确认（默认纯文本 4 行表，可选本地网页；绝不读源码）\n锁定：样本模式 · 已定业务规则 · 对标参考站与喜欢勿动区（不对拍 A 暴露）\n现有同屏/同页连续可见区块清单 · 角色槽位与只读操作边界" { class: decision }
 
 blind: "2A. 拍 A：盲写先验心智剧本（全新无网络子 agent · 零网址防剧透）\n只凭角色身份与目标写死 mental_script.json 并锁 SHA-256：\n预期首屏起点 · 每步接力预期 · 遇意外首选 1 处自救习惯" { class: changed }
 
@@ -35,11 +35,11 @@ sim: "2B. 拍 B：真人体验走查（另派全新子 agent · 1440x900 全屏�
 
 audit: "3. 独立核查与减法方案（双锚点：交互步 step_id 或静态画面 screen_id）\n看原图抽检抓伪顺畅 · 显式保护好设计 · 诚实标黑盒假设\n按六步减法出改法：删噪音 -> 合碎片 -> 藏低频 -> 移给系统 -> 挪手边 -> 换词防呆" { class: box }
 
-gate: "结构化把关（Gate 5）\n禁把加说明/加 tooltip 当独立修法；首屏提拔高权重项必填挤掉谁\n校验不过带现场截图退修 1 次，再不过标 [Unvalidated] 留给用户拍板" { class: changed }
+gate: "结构化把关（Gate 5）\n禁把加说明/加 tooltip 当独立修法；凡损同屏/同页共视（co_visibility_loss）必进拍板\n每个分叉选项自带独立改法；带截图退修 1 次，再不过标 [Unvalidated]" { class: changed }
 
-report: "4. 三层渐进决策报告（report.html + report.md 施工底稿）\n① 置顶 Before->After 新蓝图与好设计  ② 仅 2-4 道 A/B 分叉单选题 + 数据核对表\n③ 无争议修复默认全选折叠成一行（点开看叠标原图）+ 聊天汇报硬控一屏" { class: new }
+report: "4. 三层渐进决策报告（report.html + report.md 施工底稿）\n① 置顶 Before->After 新蓝图与好设计  ② 路线与共视代价拍板单选卡 + 数据核对表\n③ 纯零损失修复默认全选折叠成一行（点开看叠标原图）+ 聊天汇报硬控一屏" { class: new }
 
-proto: "5. 可选交互改版原型（须用户同意并确认采纳项后才生成）\n调 prototype-brief 冻结采纳/排除/好设计保护 -> 仓库外独立离线 prototype.html\n（带状态切换与改项对照栏 + 1440x900 截屏视觉自检；绝不改业务源码）" { class: changed }
+proto: "5. 可选交互改版原型（须用户同意并确认采纳项后才生成）\n按所选选项精准冻结任务书 -> 以已渲染真页面 DOM/样式为底稿出 prototype.html（数值逐字保真）\n调 reconcile-prototype 拦截静默丢榜丢列与改错数 + 1440x900 看图签收（绝不改业务源码）" { class: changed }
 
 inp -> setup { class: hero }
 setup -> blind: "各角色盲写预期" { class: hero }

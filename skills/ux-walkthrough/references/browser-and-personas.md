@@ -16,6 +16,7 @@ This skill does not require one specific browser tool. Pick the strongest capabi
 - Always set `AGENT_BROWSER_CONTENT_BOUNDARIES=1` so page text is fenced against prompt injection.
 - After scrolling or animations, wait for layout stability before clicking; verify the page actually changed before taking the post-action screenshot.
 - Never pass unescaped `$` amounts inside double-quoted shell strings when calling `walkthrough.py`; always pipe JSON via `--json - <<'EOF'`.
+- In Stage 5 (`live` mode), use `walkthrough.py snapshot-script --out <run-dir>/extract_snapshot.js` (with `--include-dom-export` on the baseline page when exporting rendered HTML + active CSS rules) and run it via your browser driver's JS evaluation (`agent-browser eval` or Playwright `page.evaluate`) on both the live baseline page and `file://<run-dir>/prototype.html` so `reconcile-prototype` can diff rendered sections, table columns, numeric cells, and chrome/style drift without reading target repository source code.
 
 ## 2. Read-Only Mutation Safety (Never Skipped)
 
@@ -35,7 +36,7 @@ Even in quick runs, live walkthroughs are strictly read-only:
 ## 4. Writing Goal-Oriented Roles & Tasks
 
 Write tasks as **real user goals**, never click-by-click scripts:
-- **Anchor on real jobs-to-be-done, never fabricate textbook goals**: if the user only shared a URL ("review this screen, it feels messy"), ask what primary decision or cross-flow/cross-item comparison they open the screen to make, and whether the screen is a read-only monitor or an active operational console. Anchor on the **problem and comparison goal**—never ask "which existing layout is intentional" (which anchors on flawed implementations), and never silently invent generic textbook roles that ignore unified monitoring or hunt for mutation buttons on a read-only dashboard.
+- **Anchor on real jobs-to-be-done and ask two plain-language boundary questions**: if the user only shared a URL ("review this screen, it feels messy"), ask what primary decision or cross-flow/cross-item comparison they open the screen to make, and whether the screen is a read-only monitor or an active operational console—never ask users to defend obvious bugs, and never silently invent generic textbook roles that ignore unified monitoring or hunt for mutation buttons on a read-only dashboard. Before starting, also ask two plain-language questions (no design jargon): *"Is there a reference site this was modeled after?"* (`style_reference`) and *"Which parts of the current page do you like and want left untouched?"* (`protected_areas`), keeping both isolated from Beat A's blind mental script.
 - **Bad (click script)**: *"Click `+ Add to estimate`, search `Compute Engine`, scroll to Region, select Singapore, set 4 vCPUs and 100 GiB, click Share."* (Spoils the UI and prevents discovering where users actually get lost.)
 - **Good (user goal)**: *"You are a backend engineer moving a small service to the cloud for the first time on this tool. Estimate the monthly cost of a general-purpose 4 vCPU, 16 GB RAM, 100 GB disk server in Asia, and check how you can share or export the estimate for your manager."*
 

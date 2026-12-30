@@ -3,7 +3,7 @@ direction: down
 
 inp: "Input: live URL (or screenshot pack) + user goal\n(Task-oriented web apps, forms, admin consoles, dashboards)" { class: box }
 
-setup: "1. Black-box setup & sign-off (text table default or local page; zero code read)\nLock sample mode (multi or single), team-locked business rules,\nrole profile slots (serial reset if shared backend), and mutation boundaries" { class: decision }
+setup: "1. Black-box setup & sign-off (text table default or local page; zero code read)\nLock sample mode, team rules, reference site + liked areas (hidden from Beat A),\nco-visible blocks inventory, role slots, and read-only mutation boundaries" { class: decision }
 
 blind: "2A. Beat A: Blind mental script (fresh sub-agent, zero URL, zero network)\nFrom role + goal alone, lock mental_script.json with SHA-256:\nexpected starting move, step handoffs, and 1 self-rescue habit" { class: changed }
 
@@ -35,11 +35,11 @@ sim: "2B. Beat B: Live walkthrough (brand-new fresh sub-agent, full 1440x900 PNG
 
 audit: "3. Independent screenshot auditor (dual anchors: step_id or static screen_id)\nInspect PNGs to catch softened self-reports; list preserved good designs;\napply 6-step ladder: Delete -> Combine -> Hide -> Displace -> Rearrange -> Rename" { class: box }
 
-gate: "Structured Gate 5 check\nForbids standalone explanation/tooltip patches; requires demotion target\nwhen promoting into a crowded primary viewport; 1 context-aware retry then [Unvalidated]" { class: changed }
+gate: "Structured Gate 5 check\nForbids standalone explanation/tooltip patches; forces owner fork on any co_visibility_loss;\neach fork option carries standalone fix; 1 context-aware retry then [Unvalidated]" { class: changed }
 
-report: "4. 3-Layer Decision Report (report.html + report.md SSOT)\n1) Before -> After Blueprint & preserved designs  2) 2-4 A/B fork radios + fact check\n3) Pre-selected 1-line fix bundle (click for PNG pins) + 1-screen chat summary" { class: new }
+report: "4. 3-Layer Decision Report (report.html + report.md SSOT)\n1) Before -> After Blueprint & preserved designs  2) Product & co-visibility forks + fact check\n3) Zero-loss 1-line fix bundle (click for PNG pins) + 1-screen chat summary" { class: new }
 
-proto: "5. Optional redesign prototype (only on user approval)\nFreeze accepted/rejected rules via prototype-brief -> standalone offline prototype.html\n(preserves 0-friction designs + Change Map bar + 1440x900 visual self-check; zero repo edits)" { class: changed }
+proto: "5. Optional redesign prototype (only on user approval)\nOption-bound prototype-brief -> build prototype.html from rendered DOM/CSS (verbatim numbers)\nreconcile-prototype blocks silent section/column drops or number edits + 1440x900 visual check" { class: changed }
 
 inp -> setup { class: hero }
 setup -> blind: "Blind prior script" { class: hero }

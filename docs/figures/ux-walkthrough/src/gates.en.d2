@@ -9,7 +9,7 @@ g3: "Gate 3: Full PNGs + intent/observe token ledger + screenshot audit\nLock co
 
 g4: "Gate 4: Cumulative friction without mid-flow browser kill\nFinish the flow so downstream pages are not missed (stop only on dead-end or step cap).\nDeterministically label 0 friction as Effortless (preserve), >=1 Struggled, dead-end Blocked." { class: changed }
 
-g5: "Gate 5: Dual evidence anchors + structured subtraction check\nBind step_id or static screen_id; forbid standalone tooltip/explanation patches;\nrequire demotion target for crowded primary-viewport promotions; 1 retry then [Unvalidated]." { class: decision }
+g5: "Gate 5: Dual evidence anchors, co-visibility fork & prototype reconciliation\nBind step_id or screen_id; forbid standalone tooltip patches; force owner fork on any co_visibility_loss;\nin Stage 5, reconcile-prototype diffs rendered before/after snapshots to block silent drops or number edits." { class: decision }
 
 g1 -> g2: "Isolate priors & source" { class: hero }
 g2 -> g3: "Protect live state" { class: hero }
