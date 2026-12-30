@@ -298,7 +298,6 @@ if ((R.attention_cards || []).length) {
     (c.after_top_focal_points || []).forEach(fp => ol.appendChild(el('li', fp)));
     wrap.appendChild(ol);
     if ((c.dispositions || []).length) {
-      const hasLinks = c.dispositions.some(d => d && String(d.finding_id || '').trim());
       const dt = el('table');
       const dh = el('tr');
       (zh ? ['现有元素', '去向动作', '落点说明'] : ['Current element', 'Action', 'Destination']).forEach(h => dh.appendChild(el('th', h)));
@@ -312,7 +311,7 @@ if ((R.attention_cards || []).length) {
         let scopeTag = '';
         if (dfid && dopt) scopeTag = '[' + dfid + ':' + dopt + '] ';
         else if (dfid) scopeTag = '[' + dfid + '] ';
-        else if (hasLinks && actLow !== 'keep' && actLow !== '保留') scopeTag = zh ? '[未绑定建议] ' : '[Unlinked] ';
+        else if (actLow !== 'keep' && actLow !== '保留') scopeTag = zh ? '[未绑定建议] ' : '[Unlinked] ';
         [d.element || '', d.action || '', scopeTag + (d.destination || '')].forEach(v => tr.appendChild(el('td', v)));
         dt.appendChild(tr);
       });
@@ -359,9 +358,22 @@ if (!forkFindings.length) {
     if (f.one_line_summary && f.decision_question && f.one_line_summary !== f.decision_question) {
       card.appendChild(el('p', (zh ? '背景摘要：' : 'Context: ') + f.title + ' — ' + f.one_line_summary, 'fork-sub'));
     }
-    if (f.co_visibility_loss) {
-      card.appendChild(el('div', (zh ? '同屏可见性代价：' : 'Co-visibility trade-off: ') + f.co_visibility_loss, 'co-vis-warn'));
-    }
+    const coVisBanner = el('div', '', 'co-vis-warn');
+    const syncCoVisBanner = () => {
+      const activeLoss = decisions[f.id].status === 'accept'
+        ? (decisions[f.id].coVisLoss || '')
+        : '';
+      const displayLoss = activeLoss || String(f.co_visibility_loss || '').trim();
+      if (displayLoss) {
+        coVisBanner.style.display = 'block';
+        coVisBanner.textContent = (zh ? '同屏可见性代价：' : 'Co-visibility trade-off: ') + displayLoss;
+      } else {
+        coVisBanner.style.display = 'none';
+        coVisBanner.textContent = '';
+      }
+    };
+    syncCoVisBanner();
+    card.appendChild(coVisBanner);
 
     const optList = el('div', undefined, 'opt-list');
     const radioName = 'fork_' + f.id;
@@ -376,6 +388,7 @@ if (!forkFindings.length) {
         row.classList.toggle('selected', active);
         row.querySelector('input').checked = active;
       });
+      syncCoVisBanner();
       if (notifySummary) updateSummary();
     };
 
@@ -400,6 +413,12 @@ if (!forkFindings.length) {
       }
       if (o.fix_proposal && o.fix_proposal !== o.label) {
         body.appendChild(el('div', o.fix_proposal, 'opt-detail'));
+      }
+      const thisOptLoss = optCoVis(o);
+      if (thisOptLoss && thisOptLoss !== String(f.co_visibility_loss || '').trim()) {
+        const lossEl = el('div', (zh ? '选项共视代价：' : 'Option co-visibility trade-off: ') + thisOptLoss, 'opt-detail');
+        lossEl.style.color = '#92400e';
+        body.appendChild(lossEl);
       }
       row.append(radio, body);
       optList.appendChild(row);

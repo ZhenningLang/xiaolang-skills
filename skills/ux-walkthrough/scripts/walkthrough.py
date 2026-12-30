@@ -1113,16 +1113,23 @@ def validate_single_finding(
     if co_vis is not None and not isinstance(co_vis, str):
         errs.append("'co_visibility_loss' must be a string when provided")
     co_vis_str = str(co_vis or "").strip()
+    any_opt_co_vis = isinstance(dec_opts, list) and any(
+        isinstance(o, dict) and isinstance(o.get("co_visibility_loss"), str) and str(o.get("co_visibility_loss")).strip()
+        for o in dec_opts
+    )
     if needs_dec is not None and not isinstance(needs_dec, bool):
         errs.append("'needs_owner_decision' must be a boolean when provided")
     if needs_dec is False and action in {"hide_advanced", "exception_inline_cue"}:
         errs.append(
             f"{action} cannot set needs_owner_decision=false; folding/hiding existing UI or adding an exception cue requires an explicit owner decision fork"
         )
-    if co_vis_str and needs_dec is not True:
+    if (co_vis_str or any_opt_co_vis) and needs_dec is not True:
         errs.append(
-            "non-empty 'co_visibility_loss' requires needs_owner_decision=true; any change that splits, folds, or removes content previously visible together on one screen or scrollable page must be an explicit owner decision fork"
+            "non-empty 'co_visibility_loss' (top-level or on any decision_options item) requires needs_owner_decision=true; "
+            "any change that splits, folds, or removes content previously visible together on one screen or scrollable page must be an explicit owner decision fork"
         )
+    if needs_dec is False and isinstance(dec_opts, list) and len(dec_opts) > 0:
+        errs.append("needs_owner_decision=false requires empty 'decision_options' ([])")
     if needs_dec is True:
         if not str(item.get("decision_question", "")).strip():
             errs.append("needs_owner_decision=true requires non-empty 'decision_question'")
@@ -1389,11 +1396,22 @@ def shorten_plain(text: str, limit: int) -> str:
     return clean if len(clean) <= limit else clean[: limit - 1].rstrip() + "…"
 
 
+def _strip_negated_split_phrases(text: str) -> str:
+    return re.sub(
+        r"(?:不|勿|免|无需|不必|严禁|禁止)(?:再|要)?(?:拆(?:分|成|为|页)?|收(?:进|纳|起)|折叠|隐藏|切换)"
+        r"|\b(?:without|no|not|never)\s+(?:[a-z-]+\s+){0,2}(?:splitting|split|folding|fold|collapsing|collapse|hiding|hide|demoting|demote|tabs?)\b",
+        " ",
+        text or "",
+        flags=re.IGNORECASE,
+    )
+
+
 def _looks_like_split_or_hide_directive(text: str) -> bool:
+    cleaned = _strip_negated_split_phrases(text or "")
     return bool(
         re.search(
             r"拆|收进|折叠|收起|隐藏|切换|移出首屏|下移至次屏|取消[^\s，。；]{0,6}翻牌|\b(?:split|fold|collapse|hide|demote|tabs?)\b",
-            text or "",
+            cleaned,
             re.IGNORECASE,
         )
     )
@@ -1404,7 +1422,7 @@ def _looks_like_flat_preserve_option(text: str) -> bool:
         return False
     return bool(
         re.search(
-            r"保持|保留|维持|平铺|同表|不拆|不收|\b(?:keep|preserve|retain|stay|flat)\b",
+            r"保持|保留|维持|平铺|同表|不拆|不收|\b(?:keep|preserve|retain|stay|flat|without\s+tabs?)\b",
             text,
             re.IGNORECASE,
         )
@@ -1431,7 +1449,11 @@ def normalize_finding_for_decision(f: dict, lang: str) -> dict:
 
     raw_opts = fc.get("decision_options")
     has_opts = isinstance(raw_opts, list) and len(raw_opts) >= 2
-    if co_vis_str:
+    any_raw_opt_covis = isinstance(raw_opts, list) and any(
+        isinstance(o, dict) and str(o.get("co_visibility_loss") or "").strip()
+        for o in raw_opts
+    )
+    if co_vis_str or any_raw_opt_covis:
         is_fork = True
     elif isinstance(fc.get("needs_owner_decision"), bool):
         is_fork = bool(fc["needs_owner_decision"])
@@ -1471,7 +1493,7 @@ def normalize_finding_for_decision(f: dict, lang: str) -> dict:
                         "_own_covis": own_cv,
                     }
                 )
-            any_explicit_cv = any(no["_has_own_covis"] for no in norm_opts)
+            any_nonempty_explicit_cv = any(no["_has_own_covis"] and bool(no["_own_covis"]) for no in norm_opts)
             norm_top_fix = re.sub(r"\s+", " ", top_fix).strip().lower()
             matching_top_ids = {
                 no["id"]
@@ -1486,11 +1508,11 @@ def normalize_finding_for_decision(f: dict, lang: str) -> dict:
                     eff_cv = ""
                 elif no["_has_own_covis"]:
                     eff_cv = no["_own_covis"]
-                elif any_explicit_cv:
-                    eff_cv = ""
                 elif matching_top_ids:
                     eff_cv = co_vis_str if no["id"] in matching_top_ids else ""
                 elif flat_preserve:
+                    eff_cv = ""
+                elif any_nonempty_explicit_cv and not co_vis_str:
                     eff_cv = ""
                 else:
                     eff_cv = co_vis_str
@@ -1659,6 +1681,9 @@ def build_report_markdown(run_dir: Path, state: dict, validated: dict) -> str:
                 opt_fix = str(opt.get("fix_proposal") or "").strip()
                 if opt_fix and opt_fix != opt.get("label", ""):
                     lines.append(f"  - {'落地方案' if zh else 'Proposed fix'}: {opt_fix}")
+                opt_cv = str(opt.get("effective_co_visibility_loss") or "").strip()
+                if opt_cv and opt_cv != str(f.get("co_visibility_loss") or "").strip():
+                    lines.append(f"  - {'同屏可见性代价' if zh else 'Co-visibility trade-off'}: {opt_cv}")
                 opt_rep = str(opt.get("replaces_or_demotes") or "").strip()
                 if opt_rep:
                     lines.append(f"  - {'首屏挤掉 / 降权项' if zh else 'Replaces / demotes'}: {opt_rep}")
@@ -1772,7 +1797,6 @@ def build_report_markdown(run_dir: Path, state: dict, validated: dict) -> str:
                 lines.append(f"  {idx}. {fp}")
             disps = [d for d in (card.get("dispositions") or []) if isinstance(d, dict)]
             if disps:
-                has_disp_links = any(str(d.get("finding_id", "")).strip() for d in disps)
                 lines.append("")
                 lines.append("| 现有元素 | 去向动作 | 落点说明 |" if zh else "| Current element | Action | Destination |")
                 lines.append("|:---|:---|:---|")
@@ -1784,7 +1808,7 @@ def build_report_markdown(run_dir: Path, state: dict, validated: dict) -> str:
                         scope_prefix = f"[`{dfid}:{dopt}`] "
                     elif dfid:
                         scope_prefix = f"[`{dfid}`] "
-                    elif has_disp_links and act_low not in {"keep", "保留"}:
+                    elif act_low not in {"keep", "保留"}:
                         scope_prefix = "[未绑定建议] " if zh else "[Unlinked] "
                     else:
                         scope_prefix = ""
@@ -2549,28 +2573,12 @@ def cmd_prototype_brief(args: argparse.Namespace) -> int:
 
     accepted_id_upper = {str(f["id"]).upper(): str(f["id"]) for f in accepted}
     cards = validated.get("attention_cards") or []
-    is_legacy_unlinked_archive = (
-        not any(
-            "finding_id" in d
-            for c in cards
-            if isinstance(c, dict)
-            for d in (c.get("dispositions") or [])
-            if isinstance(d, dict)
-        )
-        and not any(
-            "co_visibility_loss" in rf
-            for rf in (validated.get("findings") or [])
-            if isinstance(rf, dict)
-        )
-    )
 
     def _disposition_allowed(d: dict) -> bool:
         act = str(d.get("action", "")).strip().lower()
         raw_dfid = str(d.get("finding_id", "")).strip()
         dopt = str(d.get("option_id", "")).strip()
         if not raw_dfid:
-            if is_legacy_unlinked_archive and bool(accepted):
-                return True
             return act in {"keep", "保留"}
         canonical_fid = accepted_id_upper.get(raw_dfid.upper())
         if not canonical_fid:
@@ -2735,6 +2743,17 @@ SNAPSHOT_EXTRACTOR_JS = """(() => {
     return 'Table';
   };
 
+  const dedupeHeaders = rawList => {
+    const seen = {};
+    return rawList.map((h, idx) => {
+      const base = h || ('col_' + idx);
+      if (/^col_\\d+$/.test(base)) return base;
+      const key = base.toLowerCase();
+      seen[key] = (seen[key] || 0) + 1;
+      return seen[key] === 1 ? base : (base + ' #' + seen[key]);
+    });
+  };
+
   const tables = [];
   document.querySelectorAll('table').forEach((tbl, tidx) => {
     if (!visible(tbl)) return;
@@ -2760,18 +2779,33 @@ SNAPSHOT_EXTRACTOR_JS = """(() => {
         });
       });
       const maxCols = grid.reduce((m, row) => Math.max(m, row ? row.length : 0), 0);
-      const merged = [];
+      const colChains = [];
+      const leafCounts = {};
       for (let c = 0; c < maxCols; c++) {
-        let leaf = '';
-        for (let r = grid.length - 1; r >= 0; r--) {
-          if (grid[r] && grid[r][c]) { leaf = grid[r][c]; break; }
+        const chain = [];
+        for (let r = 0; r < grid.length; r++) {
+          const v = (grid[r] && grid[r][c]) || '';
+          if (v && (chain.length === 0 || chain[chain.length - 1] !== v)) chain.push(v);
         }
-        merged.push(leaf || ('col_' + c));
+        colChains.push(chain);
+        const leaf = chain.length ? chain[chain.length - 1] : '';
+        if (leaf) {
+          const lk = leaf.toLowerCase();
+          leafCounts[lk] = (leafCounts[lk] || 0) + 1;
+        }
       }
-      if (merged.some(h => !/^col_\\d+$/.test(h))) headers = merged;
+      const merged = colChains.map((chain, c) => {
+        if (!chain.length) return 'col_' + c;
+        const leaf = chain[chain.length - 1];
+        if (leafCounts[leaf.toLowerCase()] > 1 && chain.length > 1) {
+          return chain.join(' / ');
+        }
+        return leaf;
+      });
+      if (merged.some(h => !/^col_\\d+$/.test(h))) headers = dedupeHeaders(merged);
     } else {
       const rawTheadCells = Array.from(tbl.querySelectorAll('thead th, thead td')).map((c, idx) => clean(c.innerText || c.textContent) || ('col_' + idx));
-      if (rawTheadCells.some(h => !/^col_\\d+$/.test(h))) headers = rawTheadCells;
+      if (rawTheadCells.some(h => !/^col_\\d+$/.test(h))) headers = dedupeHeaders(rawTheadCells);
     }
     const bodyRows = Array.from(tbl.querySelectorAll('tbody tr'));
     const allRows = bodyRows.length
@@ -2782,7 +2816,7 @@ SNAPSHOT_EXTRACTOR_JS = """(() => {
       const firstTds = Array.from(allRows[0].querySelectorAll('td'));
       const firstThs = Array.from(allRows[0].querySelectorAll('th')).map((c, idx) => clean(c.innerText || c.textContent) || ('col_' + idx));
       if (!firstTds.length && firstThs.some(h => !/^col_\\d+$/.test(h))) {
-        headers = firstThs;
+        headers = dedupeHeaders(firstThs);
         startIdx = 1;
       }
     }
@@ -2797,13 +2831,9 @@ SNAPSHOT_EXTRACTOR_JS = """(() => {
     let keyCol = 0;
     if (parsedRows.length > 0) {
       const maxC = parsedRows.reduce((m, r) => Math.max(m, r.length), 0);
-      const isRankOnly = colIdx => parsedRows.every(r => /^#?\\d+\\.?$/.test(r[colIdx] || ''));
       for (let c = 0; c < maxC; c++) {
         const nonEmpty = parsedRows.filter(r => Boolean(r[c])).length;
         if (nonEmpty === 0) continue;
-        if (isRankOnly(c) && c + 1 < maxC && parsedRows.some(r => Boolean(r[c + 1]) && !/^#?\\d+\\.?$/.test(r[c + 1]))) {
-          continue;
-        }
         keyCol = c;
         break;
       }
@@ -2815,8 +2845,10 @@ SNAPSHOT_EXTRACTOR_JS = """(() => {
       seenKeys[baseKey] = (seenKeys[baseKey] || 0) + 1;
       const rKey = seenKeys[baseKey] === 1 ? baseKey : (baseKey + ' #' + seenKeys[baseKey]);
       const cellMap = {};
-      for (let c = keyCol + 1; c < cells.length; c++) {
+      for (let c = 0; c < cells.length; c++) {
+        if (c === keyCol) continue;
         const colName = headers[c] || ('col_' + c);
+        if (c < keyCol && /^col_\\d+$/.test(colName) && !cells[c]) continue;
         cellMap[colName] = nums(cells[c]);
       }
       rowsObj[rKey] = cellMap;
@@ -2959,11 +2991,11 @@ def _unique_cores(labels: list[str]) -> set[str]:
     return {c for c, cnt in counts.items() if cnt == 1}
 
 
-def _label_in_loss_text(needle: str, low_loss: str) -> bool:
+def _label_in_loss_text(needle: str, low_loss: str, min_ascii_len: int = 2) -> bool:
     if not needle or not low_loss:
         return False
     if needle.isascii():
-        if len(needle) < 3:
+        if len(needle) < min_ascii_len:
             return False
         return bool(re.search(rf"(?<![a-z0-9]){re.escape(needle)}(?![a-z0-9])", low_loss))
     return needle in low_loss
@@ -2979,7 +3011,9 @@ def _covered_by_approved_loss(
     core_ok = allow_core and bool(cl) and (len(cl) >= 4 if cl.isascii() else len(cl) >= 2)
     for fid, loss_text in approved_losses.items():
         low_loss = _norm_label(loss_text)
-        if _label_in_loss_text(nl, low_loss) or (core_ok and _label_in_loss_text(cl, low_loss)):
+        if _label_in_loss_text(nl, low_loss, min_ascii_len=2) or (
+            core_ok and _label_in_loss_text(cl, low_loss, min_ascii_len=4)
+        ):
             return fid
     return None
 
@@ -3151,9 +3185,20 @@ def cmd_reconcile_prototype(args: argparse.Namespace) -> int:
         a_rows = at.get("rows") if isinstance(at.get("rows"), dict) else {}
 
         b_key_col = int(bt.get("key_col_index", 0) or 0)
+        b_cell_cols: set[str] = {
+            str(ck).strip()
+            for rcells in b_rows.values()
+            if isinstance(rcells, dict)
+            for ck in rcells.keys()
+            if str(ck).strip()
+        }
         if raw_b_headers:
             data_b_headers = [
-                bh for cidx, bh in enumerate(raw_b_headers) if cidx != b_key_col and bh
+                bh
+                for cidx, bh in enumerate(raw_b_headers)
+                if cidx != b_key_col
+                and bh
+                and not (cidx < b_key_col and re.fullmatch(r"col_\d+", bh) and bh not in b_cell_cols)
             ]
         else:
             seen_b_cols: list[str] = []
@@ -3165,15 +3210,33 @@ def cmd_reconcile_prototype(args: argparse.Namespace) -> int:
                             seen_b_cols.append(cks)
             data_b_headers = seen_b_cols
 
-        raw_a_headers = [str(x).strip() for x in (at.get("headers") or []) if str(x).strip()]
-        if not raw_a_headers:
+        a_key_col = int(at.get("key_col_index", 0) or 0)
+        a_cell_cols: set[str] = {
+            str(ck).strip()
+            for rcells in a_rows.values()
+            if isinstance(rcells, dict)
+            for ck in rcells.keys()
+            if str(ck).strip()
+        }
+        full_a_headers = [str(x).strip() for x in (at.get("headers") or [])]
+        if full_a_headers:
+            data_a_headers = [
+                ah
+                for cidx, ah in enumerate(full_a_headers)
+                if cidx != a_key_col
+                and ah
+                and not (cidx < a_key_col and re.fullmatch(r"col_\d+", ah) and ah not in a_cell_cols)
+            ]
+        else:
+            data_a_headers = []
             for rcells in a_rows.values():
                 if isinstance(rcells, dict):
                     for ck in rcells.keys():
                         cks = str(ck).strip()
-                        if cks and cks not in raw_a_headers:
-                            raw_a_headers.append(cks)
+                        if cks and cks not in data_a_headers:
+                            data_a_headers.append(cks)
 
+        raw_a_headers = list(data_a_headers)
         unique_b_col_cores = _unique_cores(data_b_headers)
         unique_a_col_cores = _unique_cores(raw_a_headers)
         a_header_norm_map: dict[str, str] = {_norm_label(ah): ah for ah in raw_a_headers}
@@ -3182,15 +3245,20 @@ def cmd_reconcile_prototype(args: argparse.Namespace) -> int:
         }
 
         matched_cols: list[tuple[str, str]] = []
-        for bh in data_b_headers:
+        for pos_idx, bh in enumerate(data_b_headers):
             nbh = _norm_label(bh)
             cbh = _core_label(bh)
             allow_col_core = cbh in unique_b_col_cores
             ah_match = a_header_norm_map.get(nbh) or (a_header_core_map.get(cbh) if allow_col_core else None)
+            if (
+                ah_match is None
+                and re.fullmatch(r"col_\d+", bh)
+                and len(data_a_headers) == len(data_b_headers)
+                and pos_idx < len(data_a_headers)
+            ):
+                ah_match = data_a_headers[pos_idx]
             if ah_match is None:
-                if not _covered_by_approved_loss(bh, approved_losses, allow_core=allow_col_core) and not _covered_by_approved_loss(
-                    b_name, approved_losses, allow_core=allow_tbl_core
-                ):
+                if not _covered_by_approved_loss(bh, approved_losses, allow_core=allow_col_core):
                     unapproved_dropped_columns.append({"table": b_name, "column": bh})
             else:
                 matched_cols.append((bh, ah_match))
@@ -3217,9 +3285,7 @@ def cmd_reconcile_prototype(args: argparse.Namespace) -> int:
                 a_row_core_lookup.get(crk) if allow_row_core else None
             )
             if a_hit is None:
-                if not _covered_by_approved_loss(brk, approved_losses, allow_core=allow_row_core) and not _covered_by_approved_loss(
-                    b_name, approved_losses, allow_core=allow_tbl_core
-                ):
+                if not _covered_by_approved_loss(brk, approved_losses, allow_core=allow_row_core):
                     unapproved_dropped_rows.append({"table": b_name, "row": str(brk)})
                 continue
             _, acells = a_hit

@@ -1850,6 +1850,131 @@ class WalkthroughTest(unittest.TestCase):
         )
         self.assertEqual(pipe_conf.returncode, 0, pipe_conf.stderr)
 
+        # Execute setup_page.html in Node VM (when available) to verify #co-visible-blocks rendering, buildPayload(), and 400 error handling without offline fallback, plus live serve-setup HTTP 400 -> 200 round-trip (R2 F7)
+        import re as _re
+        import shutil as _shutil
+        import urllib.error as _urlerr
+        import urllib.request as _urlreq
+
+        node_bin = _shutil.which("node")
+        if node_bin:
+            setup_js_test = self.run_dir / "eval_setup_page.js"
+            setup_js_test.write_text(
+                """
+                const fs = require('fs');
+                const vm = require('vm');
+                const html = fs.readFileSync(process.argv[2], 'utf8');
+                const rawJson = html.match(/<script id="setup-data" type="application\\/json">([\\s\\S]*?)<\\/script>/)[1];
+                const parsed = JSON.parse(rawJson);
+                parsed.server_mode = true;
+                parsed.csrf_token = 'tok123';
+                const jsCode = html.match(/<script>([\\s\\S]*?)<\\/script>/)[1];
+                const els = {};
+                function el(id) {
+                  if (!els[id]) {
+                    els[id] = {
+                      id, value: '', textContent: '', disabled: false, style: { display: 'none', color: '' },
+                      children: [], listeners: {},
+                      appendChild(c){ this.children.push(c); return c; },
+                      append(...cs){ this.children.push(...cs); },
+                      addEventListener(ev, fn){ this.listeners[ev] = fn; }
+                    };
+                  }
+                  return els[id];
+                }
+                el('setup-data').textContent = JSON.stringify(parsed);
+                let nextStatus = 400;
+                const ctx = {
+                  document: {
+                    getElementById(id){ return el(id); },
+                    createElement(t){ return el('dyn_' + t + '_' + Math.random()); }
+                  },
+                  fetch: async () => ({
+                    ok: nextStatus === 200,
+                    status: nextStatus,
+                    json: async () => (nextStatus === 400 ? { ok: false, error: '单样本模式必须填写单样本理由' } : { ok: true })
+                  })
+                };
+                vm.createContext(ctx);
+                vm.runInContext(jsCode, ctx);
+                (async () => {
+                  const initialCovis = el('co-visible-blocks').value;
+                  el('sample-mode').value = 'single';
+                  el('single-reason').value = '';
+                  const payloadBuilt = ctx.buildPayload();
+                  await el('confirm-btn').listeners['click']();
+                  const errText = el('status-msg').textContent;
+                  const errColor = el('status-msg').style.color;
+                  const fallbackAfter400 = el('fallback').style.display;
+                  process.stdout.write(JSON.stringify({ initialCovis, payloadBuilt, errText, errColor, fallbackAfter400 }));
+                })();
+                """,
+                encoding="utf-8",
+            )
+            nr_sp = subprocess.run([node_bin, str(setup_js_test), str(self.run_dir / "setup" / "setup.html")], capture_output=True, text=True)
+            self.assertEqual(nr_sp.returncode, 0, nr_sp.stderr)
+            sp_js_out = json.loads(nr_sp.stdout)
+            self.assertIn("same_page_scroll", sp_js_out["initialCovis"])
+            self.assertEqual(len(sp_js_out["payloadBuilt"]["co_visible_blocks"]), 2)
+            self.assertIn("单样本模式必须填写单样本理由", sp_js_out["errText"])
+            self.assertEqual(sp_js_out["errColor"], "#b91c1c")
+            self.assertEqual(sp_js_out["fallbackAfter400"], "none")
+
+        # Live serve-setup loopback HTTP 400 JSON validation error followed by valid 200 confirmation
+        srv_dir = self.tmp / "serve_setup_v15"
+        self.assertEqual(self.run_cli("init", "--dir", str(srv_dir), "--json", "-", stdin_data=cfg).returncode, 0)
+        srv_proc = subprocess.Popen(
+            [sys.executable, str(SCRIPT), "serve-setup", "--dir", str(srv_dir), "--timeout", "15"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            assert srv_proc.stdout is not None
+            first_line = srv_proc.stdout.readline().strip()
+            srv_url = json.loads(first_line)["url"]
+            with _urlreq.urlopen(srv_url, timeout=5) as r_page:
+                page_body = r_page.read().decode("utf-8")
+            m_setup = _re.search(r'<script id="setup-data" type="application/json">([\s\S]*?)</script>', page_body)
+            self.assertIsNotNone(m_setup)
+            csrf_tok = json.loads(m_setup.group(1))["csrf_token"]
+
+            bad_req = _urlreq.Request(
+                srv_url + "confirm",
+                data=json.dumps({"csrf_token": csrf_tok, "sample_mode": "single", "single_sample_reason": ""}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with self.assertRaises(_urlerr.HTTPError) as ctx400:
+                _urlreq.urlopen(bad_req, timeout=5)
+            try:
+                self.assertEqual(ctx400.exception.code, 400)
+                err_payload = json.loads(ctx400.exception.read().decode("utf-8"))
+                self.assertFalse(err_payload["ok"])
+                self.assertIn("single_sample_reason", err_payload["error"])
+            finally:
+                ctx400.exception.close()
+
+            ok_req = _urlreq.Request(
+                srv_url + "confirm",
+                data=json.dumps({"csrf_token": csrf_tok, "sample_mode": "single", "single_sample_reason": "Singleton settings page"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with _urlreq.urlopen(ok_req, timeout=5) as r_ok:
+                ok_resp = json.loads(r_ok.read().decode("utf-8"))
+            self.assertTrue(ok_resp["ok"])
+            srv_proc.wait(timeout=5)
+            self.assertEqual(srv_proc.returncode, 0)
+        finally:
+            if srv_proc.poll() is None:
+                srv_proc.kill()
+                srv_proc.wait(timeout=5)
+            if srv_proc.stdout is not None:
+                srv_proc.stdout.close()
+            if srv_proc.stderr is not None:
+                srv_proc.stderr.close()
+
         # Beat A blind_prompt MUST NOT leak style_reference, protected_areas, or co_visible_blocks
         bp = self.run_cli("blind-prompt", "--dir", str(self.run_dir), "--role", "eng")
         self.assertEqual(bp.returncode, 0, bp.stderr)
@@ -2249,7 +2374,117 @@ class WalkthroughTest(unittest.TestCase):
         self.assertNotEqual(bad_dir_res.returncode, 0)
         self.assertFalse((bogus_dir / ".state.lock").exists())
 
-        # Execute SNAPSHOT_EXTRACTOR_JS (--include-dom-export) in Node mock DOM covering multi-row colspan thead, empty first checkbox cell, canvas, virtualized list, and cross-origin stylesheet SecurityError (F3, F8, F14)
+        # Execute SNAPSHOT_EXTRACTOR_JS (--include-dom-export) in Node mock DOM covering multi-row colspan thead (including duplicate leaf sub-columns across groups), empty first checkbox cell, duplicate entity row #2, canvas, virtualized list, and cross-origin stylesheet SecurityError, THEN feed extracted snapshots end-to-end into reconcile-prototype (R2 F1..F6, F8)
+        # First verify R2 F1, F2, F3, F8 contracts on Gate 5 + normalize_finding_for_decision + prototype-brief:
+        opt_only_bad = {
+            "audit_overrides": [],
+            "preserved_good_designs": [],
+            "findings": [
+                {
+                    "id": "F09",
+                    "title": "Option-level loss with needs_owner_decision=false must fail",
+                    "severity": "medium",
+                    "needs_owner_decision": False,
+                    "co_visibility_loss": "",
+                    "decision_options": [
+                        {"id": "A", "label": "Keep flat", "co_visibility_loss": "", "recommended": True},
+                        {"id": "B", "label": "Split tabs", "co_visibility_loss": "Loses side-by-side comparison", "recommended": False},
+                    ],
+                    "evidence_type": "step",
+                    "evidence_id": "S01",
+                    "what_user_experienced": "Wide matrix",
+                    "action_type": "combine",
+                    "fix_proposal": "Align columns",
+                }
+            ],
+        }
+        fpath.write_text(json.dumps(opt_only_bad, ensure_ascii=False), encoding="utf-8")
+        self.assertNotEqual(self.run_cli("check-findings", "--dir", str(self.run_dir), "--findings", str(fpath)).returncode, 0)
+
+        # Negated flat option ('保持平铺，不拆页签') with explicit co_visibility_loss='' and omitted fix_proposal/replaces_or_demotes MUST NOT clear sibling split option's inherited co_visibility_loss, MUST NOT leak top-level split/demote text when Option A is chosen, and non-hide_advanced co_visibility_loss fork MUST appear in unconfirmed_hide_fork_ids!
+        r2_fork_payload = {
+            "audit_overrides": [],
+            "preserved_good_designs": [],
+            "findings": [
+                {
+                    "id": "F05",
+                    "title": "宽表列收纳或紧凑平铺",
+                    "severity": "high",
+                    "needs_owner_decision": True,
+                    "co_visibility_loss": "在 Latency Matrix 中将 Q1 列收进抽屉后不再默认同屏展示",
+                    "decision_question": "如何处理宽表 Q1 季度列？",
+                    "decision_options": [
+                        {"id": "A", "label": "保持平铺，不拆页签，仅收紧列间距", "co_visibility_loss": "", "recommended": True},
+                        {"id": "B", "label": "将 Q1 列收进二级抽屉", "recommended": False},
+                    ],
+                    "evidence_type": "step",
+                    "evidence_id": "S01",
+                    "what_user_experienced": "右缘微切",
+                    "action_type": "rearrange_to_hand",
+                    "promotes_to_primary_viewport": True,
+                    "fills_missing_state": False,
+                    "replaces_or_demotes": "将 Q1 列移出首屏主表",
+                    "fix_proposal": "拆出 Q1 列收进点击抽屉",
+                }
+            ],
+            "attention_cards": [
+                {
+                    "page": "全卡未绑定测试页",
+                    "core_question": "测试未绑定标记与严格剔除",
+                    "after_top_focal_points": ["主表"],
+                    "dispositions": [{"element": "未绑定三榜", "action": "Delete", "destination": "静默删除"}],
+                }
+            ],
+        }
+        fpath.write_text(json.dumps(r2_fork_payload, ensure_ascii=False), encoding="utf-8")
+        self.assertEqual(self.run_cli("check-findings", "--dir", str(self.run_dir), "--findings", str(fpath)).returncode, 0)
+        self.assertEqual(self.run_cli("build-report", "--dir", str(self.run_dir)).returncode, 0)
+        r2_rep_md = (self.run_dir / "report.md").read_text(encoding="utf-8")
+        self.assertIn("[未绑定建议]", r2_rep_md)
+
+        # Default prototype-brief picks Option A (flat): must NOT leak top-level '拆出 Q1 列' or '移出首屏主表', and must drop unlinked Delete disposition!
+        pb_r2_def = self.run_cli("prototype-brief", "--dir", str(self.run_dir))
+        self.assertEqual(pb_r2_def.returncode, 0, pb_r2_def.stderr)
+        r2_def_brief = Path(json.loads(pb_r2_def.stdout)["prototype_brief"]).read_text(encoding="utf-8")
+        self.assertIn("保持平铺，不拆页签", r2_def_brief)
+        self.assertNotIn("拆出 Q1 列收进点击抽屉", r2_def_brief)
+        self.assertNotIn("将 Q1 列移出首屏主表", r2_def_brief)
+        self.assertNotIn("静默删除", r2_def_brief)
+
+        # Selecting Option B (split, omitted co_visibility_loss) MUST inherit top-level co_visibility_loss; and running default when Option B is recommended MUST flag F05 in unconfirmed_hide_fork_ids even though action_type is rearrange_to_hand!
+        pb_r2_b = self.run_cli("prototype-brief", "--dir", str(self.run_dir), "--option", "F05:B")
+        self.assertEqual(pb_r2_b.returncode, 0, pb_r2_b.stderr)
+        r2_b_contract = json.loads((self.run_dir / "prototype_contract.json").read_text(encoding="utf-8"))
+        self.assertIn("Q1", r2_b_contract["approved_co_visibility_losses"]["F05"])
+
+        # Verify F5: co_visibility_loss mentioning 'Latency Matrix' and 2-char ASCII 'Q1' exempts ONLY 'Q1', while STILL blocking unapproved drop of 'Latency (p99)' or row 'System Beta'!
+        f5_before = json.loads(json.dumps(sib_before))
+        f5_before["tables"][0]["headers"].append("Q1")
+        f5_before["tables"][0]["rows"]["System Alpha"]["Q1"] = ["88"]
+        f5_before["tables"][0]["rows"]["System Beta"]["Q1"] = ["77"]
+        f5_b_p = self.run_dir / "f5_before.json"
+        f5_b_p.write_text(json.dumps(f5_before), encoding="utf-8")
+
+        # Dropping Q1 alone is approved -> exit 0
+        f5_ok_p = self.run_dir / "f5_ok_drop_q1.json"
+        f5_ok_p.write_text(json.dumps(sib_before), encoding="utf-8")
+        self.assertEqual(
+            self.run_cli("reconcile-prototype", "--dir", str(self.run_dir), "--before", str(f5_b_p), "--after", str(f5_ok_p)).returncode,
+            0,
+        )
+        # Also dropping Latency (p99) or System Beta in Latency Matrix MUST STILL BLOCK (no whole-table over-exemption!)
+        self.assertEqual(
+            self.run_cli("reconcile-prototype", "--dir", str(self.run_dir), "--before", str(f5_b_p), "--after", str(sib_a_p)).returncode,
+            1,
+        )
+
+        r2_fork_payload["findings"][0]["decision_options"][0]["recommended"] = False
+        r2_fork_payload["findings"][0]["decision_options"][1]["recommended"] = True
+        fpath.write_text(json.dumps(r2_fork_payload, ensure_ascii=False), encoding="utf-8")
+        self.assertEqual(self.run_cli("check-findings", "--dir", str(self.run_dir), "--findings", str(fpath)).returncode, 0)
+        pb_unconf = self.run_cli("prototype-brief", "--dir", str(self.run_dir))
+        self.assertIn("F05", json.loads(pb_unconf.stdout)["unconfirmed_hide_fork_ids"])
+
         if node_bin:
             dom_eval = self.run_dir / "test_snap_dom.js"
             dom_eval.write_text(
@@ -2257,70 +2492,101 @@ class WalkthroughTest(unittest.TestCase):
                 const fs = require('fs');
                 const vm = require('vm');
                 const code = fs.readFileSync({json.dumps(str(snap_dom_js_path))}, 'utf8');
-                const protoBtn = {{ tagName: 'BUTTON', innerText: 'Preview Toggle', closest: sel => true, getBoundingClientRect: () => ({{width:80,height:24,top:10}}) }};
-                const h2 = {{ tagName: 'H2', innerText: '受众预测 v0.1', textContent: '受众预测 v0.1', closest: () => false, getBoundingClientRect: () => ({{width:400,height:32,top:120}}) }};
-                const tdCb = {{ tagName: 'TD', innerText: '', closest: () => false }};
-                const td0 = {{ tagName: 'TD', innerText: 'System Alpha', closest: () => false }};
-                const td1 = {{ tagName: 'TD', innerText: '52.0%', closest: () => false }};
-                const td2 = {{ tagName: 'TD', innerText: '32.0%', closest: () => false }};
-                const tr = {{ tagName: 'TR', closest: () => false, getBoundingClientRect: () => ({{width:600,height:30,top:200}}), querySelectorAll: () => [tdCb, td0, td1, td2] }};
-                const thGroup0 = {{ tagName: 'TH', innerText: '', colSpan: 2, rowSpan: 2 }};
-                const thGroup1 = {{ tagName: 'TH', innerText: 'Platform Slices', colSpan: 2, rowSpan: 1 }};
-                const thSub1 = {{ tagName: 'TH', innerText: 'IG (20)', colSpan: 1, rowSpan: 1 }};
-                const thSub2 = {{ tagName: 'TH', innerText: 'YT (20)', colSpan: 1, rowSpan: 1 }};
-                const theadTr0 = {{ tagName: 'TR', closest: () => false, getBoundingClientRect: () => ({{width:600,height:24,top:150}}), querySelectorAll: () => [thGroup0, thGroup1] }};
-                const theadTr1 = {{ tagName: 'TR', closest: () => false, getBoundingClientRect: () => ({{width:600,height:24,top:174}}), querySelectorAll: () => [thSub1, thSub2] }};
-                const tbl = {{
-                  tagName: 'TABLE', closest: () => false, parentElement: null, previousElementSibling: h2,
-                  getBoundingClientRect: () => ({{width:600,height:120,top:180}}),
-                  querySelector: s => null,
-                  querySelectorAll: s => s === 'thead tr' ? [theadTr0, theadTr1] : (s === 'tbody tr' ? [tr] : [])
-                }};
-                const canvasEl = {{ tagName: 'CANVAS', closest: () => false, getBoundingClientRect: () => ({{width:300,height:200,top:350}}) }};
-                const virtEl = {{ tagName: 'DIV', closest: () => false, getBoundingClientRect: () => ({{width:500,height:300,top:580}}) }};
-                const badSheet = {{
-                  href: 'https://cdn.example.test/app.css',
-                  get cssRules() {{ const e = new Error('Cross-origin'); e.name = 'SecurityError'; throw e; }}
-                }};
-                const okSheet = {{ href: null, cssRules: [{{ cssText: 'body {{ margin: 0; }}' }}] }};
-                const ctx = {{
-                  window: {{
-                    location: {{ href: 'http://127.0.0.1:4173/' }},
-                    innerWidth: 1440, innerHeight: 900,
-                    getComputedStyle: () => ({{ display: 'block', visibility: 'visible', opacity: '1', backgroundColor: 'rgb(255, 255, 255)', fontFamily: 'Source Serif 4', borderRadius: '8px', boxShadow: 'none' }})
-                  }},
-                  document: {{
-                    body: {{ innerHTML: '<main>rendered</main>' }},
-                    styleSheets: [okSheet, badSheet],
-                    querySelectorAll: sel => {{
-                      if (sel === 'h1, h2, h3') return [h2];
-                      if (sel === 'table') return [tbl];
-                      if (sel.startsWith('button')) return [protoBtn];
-                      if (sel === 'canvas') return [canvasEl];
-                      if (sel.includes('aria-rowcount')) return [virtEl];
-                      return [];
+                function runDom(dropCheckboxCol, mutateGroup1Score) {{
+                  const protoBtn = {{ tagName: 'BUTTON', innerText: 'Preview Toggle', closest: sel => true, getBoundingClientRect: () => ({{width:80,height:24,top:10}}) }};
+                  const h2 = {{ tagName: 'H2', innerText: '受众预测 v0.1', textContent: '受众预测 v0.1', closest: () => false, getBoundingClientRect: () => ({{width:400,height:32,top:120}}) }};
+                  const tdCb = {{ tagName: 'TD', innerText: '', closest: () => false }};
+                  const td0 = {{ tagName: 'TD', innerText: 'System Alpha', closest: () => false }};
+                  const tdRank = {{ tagName: 'TD', innerText: '1', closest: () => false }};
+                  const td1 = {{ tagName: 'TD', innerText: mutateGroup1Score ? '11.0%' : '52.0%', closest: () => false }};
+                  const td2 = {{ tagName: 'TD', innerText: '32.0%', closest: () => false }};
+                  const row1Cells = dropCheckboxCol ? [td0, tdRank, td1, td2] : [tdCb, td0, tdRank, td1, td2];
+                  const td0Dup = {{ tagName: 'TD', innerText: 'System Alpha', closest: () => false }};
+                  const tdRank2 = {{ tagName: 'TD', innerText: '2', closest: () => false }};
+                  const td1Dup = {{ tagName: 'TD', innerText: '48.0%', closest: () => false }};
+                  const td2Dup = {{ tagName: 'TD', innerText: '30.0%', closest: () => false }};
+                  const row2Cells = dropCheckboxCol ? [td0Dup, tdRank2, td1Dup, td2Dup] : [tdCb, td0Dup, tdRank2, td1Dup, td2Dup];
+                  const tr1 = {{ tagName: 'TR', closest: () => false, getBoundingClientRect: () => ({{width:600,height:30,top:200}}), querySelectorAll: () => row1Cells }};
+                  const tr2 = {{ tagName: 'TR', closest: () => false, getBoundingClientRect: () => ({{width:600,height:30,top:230}}), querySelectorAll: () => row2Cells }};
+                  const thCorner = {{ tagName: 'TH', innerText: '', colSpan: dropCheckboxCol ? 1 : 2, rowSpan: 2 }};
+                  const thRank = {{ tagName: 'TH', innerText: 'Tier', colSpan: 1, rowSpan: 2 }};
+                  const thGroupA = {{ tagName: 'TH', innerText: 'IG Group', colSpan: 1, rowSpan: 1 }};
+                  const thGroupB = {{ tagName: 'TH', innerText: 'YT Group', colSpan: 1, rowSpan: 1 }};
+                  const thDupLeafA = {{ tagName: 'TH', innerText: 'Strong@10', colSpan: 1, rowSpan: 1 }};
+                  const thDupLeafB = {{ tagName: 'TH', innerText: 'Strong@10', colSpan: 1, rowSpan: 1 }};
+                  const theadTr0 = {{ tagName: 'TR', closest: () => false, getBoundingClientRect: () => ({{width:600,height:24,top:150}}), querySelectorAll: () => [thCorner, thRank, thGroupA, thGroupB] }};
+                  const theadTr1 = {{ tagName: 'TR', closest: () => false, getBoundingClientRect: () => ({{width:600,height:24,top:174}}), querySelectorAll: () => [thDupLeafA, thDupLeafB] }};
+                  const tbl = {{
+                    tagName: 'TABLE', closest: () => false, parentElement: null, previousElementSibling: h2,
+                    getBoundingClientRect: () => ({{width:600,height:120,top:180}}),
+                    querySelector: s => null,
+                    querySelectorAll: s => s === 'thead tr' ? [theadTr0, theadTr1] : (s === 'tbody tr' ? [tr1, tr2] : [])
+                  }};
+                  const canvasEl = {{ tagName: 'CANVAS', closest: () => false, getBoundingClientRect: () => ({{width:300,height:200,top:350}}) }};
+                  const virtEl = {{ tagName: 'DIV', closest: () => false, getBoundingClientRect: () => ({{width:500,height:300,top:580}}) }};
+                  const badSheet = {{
+                    href: 'https://cdn.example.test/app.css',
+                    get cssRules() {{ const e = new Error('Cross-origin'); e.name = 'SecurityError'; throw e; }}
+                  }};
+                  const okSheet = {{ href: null, cssRules: [{{ cssText: 'body {{ margin: 0; }}' }}] }};
+                  const ctx = {{
+                    window: {{
+                      location: {{ href: 'http://127.0.0.1:4173/' }},
+                      innerWidth: 1440, innerHeight: 900,
+                      getComputedStyle: () => ({{ display: 'block', visibility: 'visible', opacity: '1', backgroundColor: 'rgb(255, 255, 255)', fontFamily: 'Source Serif 4', borderRadius: '8px', boxShadow: 'none' }})
+                    }},
+                    document: {{
+                      body: {{ innerHTML: '<main>rendered</main>' }},
+                      styleSheets: [okSheet, badSheet],
+                      querySelectorAll: sel => {{
+                        if (sel === 'h1, h2, h3') return [h2];
+                        if (sel === 'table') return [tbl];
+                        if (sel.startsWith('button')) return [protoBtn];
+                        if (sel === 'canvas') return [canvasEl];
+                        if (sel.includes('aria-rowcount')) return [virtEl];
+                        return [];
+                      }}
                     }}
-                  }}
-                }};
-                const out = vm.runInNewContext(code, ctx);
-                process.stdout.write(JSON.stringify(out));
+                  }};
+                  return vm.runInNewContext(code, ctx);
+                }}
+                process.stdout.write(JSON.stringify({{
+                  before: runDom(false, false),
+                  afterCleanNoCheckbox: runDom(true, false),
+                  afterMutatedGroup1: runDom(true, true)
+                }}));
                 """,
                 encoding="utf-8",
             )
             nr = subprocess.run([node_bin, str(dom_eval)], capture_output=True, text=True)
             self.assertEqual(nr.returncode, 0, nr.stderr)
-            snap_out = json.loads(nr.stdout)
+            dom_snaps = json.loads(nr.stdout)
+            snap_out = dom_snaps["before"]
             self.assertEqual(snap_out["sections"][0]["heading"], "受众预测 v0.1")
             self.assertEqual(snap_out["tables"][0]["key_col_index"], 1)
-            self.assertEqual(snap_out["tables"][0]["rows"]["System Alpha"]["IG (20)"], ["52.0"])
-            self.assertEqual(snap_out["tables"][0]["rows"]["System Alpha"]["YT (20)"], ["32.0"])
-            # Prototype preview bar button MUST be ignored!
+            # Multi-row colspan duplicate leaf sub-columns MUST be disambiguated by parent group, and duplicate entity row #2 preserved!
+            self.assertEqual(snap_out["tables"][0]["rows"]["System Alpha"]["IG Group / Strong@10"], ["52.0"])
+            self.assertEqual(snap_out["tables"][0]["rows"]["System Alpha"]["YT Group / Strong@10"], ["32.0"])
+            self.assertEqual(snap_out["tables"][0]["rows"]["System Alpha #2"]["IG Group / Strong@10"], ["48.0"])
             self.assertEqual(snap_out["chrome_counts"]["buttons"], 0)
             self.assertIn("body { margin: 0; }", snap_out["inlined_css"])
             self.assertEqual(len(snap_out["skipped_stylesheets"]), 1)
             self.assertEqual(snap_out["skipped_stylesheets"][0]["href"], "https://cdn.example.test/app.css")
             unver_kinds = {u["kind"] for u in snap_out["unverifiable_regions"]}
             self.assertEqual(unver_kinds, {"canvas", "virtual_list", "cross_origin_stylesheet"})
+
+            # End-to-end reconcile-prototype on real Node-extracted snapshots: removing empty checkbox col_0 passes (exit 0), while mutating IG Group / Strong@10 blocks (exit 1)!
+            e2e_b = self.run_dir / "e2e_before.json"
+            e2e_a_ok = self.run_dir / "e2e_after_ok.json"
+            e2e_a_bad = self.run_dir / "e2e_after_bad.json"
+            e2e_b.write_text(json.dumps(dom_snaps["before"], ensure_ascii=False), encoding="utf-8")
+            e2e_a_ok.write_text(json.dumps(dom_snaps["afterCleanNoCheckbox"], ensure_ascii=False), encoding="utf-8")
+            e2e_a_bad.write_text(json.dumps(dom_snaps["afterMutatedGroup1"], ensure_ascii=False), encoding="utf-8")
+            e2e_ok_res = self.run_cli("reconcile-prototype", "--dir", str(self.run_dir), "--before", str(e2e_b), "--after", str(e2e_a_ok))
+            self.assertEqual(e2e_ok_res.returncode, 0, e2e_ok_res.stdout + e2e_ok_res.stderr)
+            e2e_bad_res = self.run_cli("reconcile-prototype", "--dir", str(self.run_dir), "--before", str(e2e_b), "--after", str(e2e_a_bad))
+            self.assertEqual(e2e_bad_res.returncode, 1)
+            self.assertIn("IG Group / Strong@10", json.dumps(json.loads(e2e_bad_res.stdout)["mutated_numbers"]))
 
 
 if __name__ == "__main__":
