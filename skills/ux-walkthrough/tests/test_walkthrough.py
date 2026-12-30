@@ -1677,14 +1677,116 @@ class WalkthroughTest(unittest.TestCase):
         html_text = (self.run_dir / "report.html").read_text(encoding="utf-8")
         self.assertIn("22 个低频 TLS 证书与退避重试输入框", md_text)
         self.assertIn("同屏可见性代价", md_text)
-        self.assertIn("co-vis-warn", html_text)
-        self.assertIn("同屏可见性代价: ", html_text)
+        # report.md must render per-option fix_proposal isomorphically with report.html (F6)
+        self.assertIn("保留全部 30 个字段默认平铺展开，仅按连接、鉴权、重试添加三行轻量分组小标题", md_text)
+        # report.html embedded JSON payload must contain the actual dynamic co_visibility_loss and effective_co_visibility_loss (non-tautological, F10)
+        import re as _re
 
-        # Exported decisions.md with co-visibility trade-off segment must NOT pollute User note in prototype_brief.md
+        embedded_match = _re.search(r'<script id="report-data" type="application/json">([\s\S]*?)</script>', html_text)
+        self.assertIsNotNone(embedded_match)
+        embedded_data = json.loads(embedded_match.group(1))
+        self.assertEqual(
+            embedded_data["findings"][0]["co_visibility_loss"],
+            "22 个低频 TLS 证书与退避重试输入框收进「高级连接参数 (22) ▸」后不再默认同屏展开",
+        )
+        self.assertEqual(
+            embedded_data["findings"][0]["decision_options"][0]["effective_co_visibility_loss"],
+            "22 个低频 TLS 证书与退避重试输入框收进「高级连接参数 (22) ▸」后不再默认同屏展开",
+        )
+        self.assertEqual(embedded_data["findings"][0]["decision_options"][1]["effective_co_visibility_loss"], "")
+
+        # Gate 5 must also reject additive patch phrases hidden inside decision_options[i].fix_proposal, and unknown disposition option_id (F6)
+        bad_opt_patch = json.loads(json.dumps(honest_form_grouping, ensure_ascii=False))
+        bad_opt_patch["findings"][0]["decision_options"][1]["fix_proposal"] = "保持平铺并加个 tooltip 说明字段含义"
+        bad_opt_patch["attention_cards"] = [
+            {
+                "page": "连接配置",
+                "core_question": "如何完成连接？",
+                "after_top_focal_points": ["8 个必填项"],
+                "dispositions": [{"element": "TLS 参数", "action": "Hide", "destination": "折叠区", "finding_id": "F01", "option_id": "Z"}],
+            }
+        ]
+        fpath.write_text(json.dumps(bad_opt_patch, ensure_ascii=False), encoding="utf-8")
+        bad_opt_chk = self.run_cli("check-findings", "--dir", str(self.run_dir), "--findings", str(fpath))
+        self.assertNotEqual(bad_opt_chk.returncode, 0)
+        self.assertIn("decision_options[1] fix_proposal contains additive patch phrase", bad_opt_chk.stdout)
+        self.assertIn("unknown option_id 'Z'", bad_opt_chk.stdout)
+        # Restore valid findings
+        fpath.write_text(json.dumps(honest_form_grouping, ensure_ascii=False), encoding="utf-8")
+        self.assertEqual(self.run_cli("check-findings", "--dir", str(self.run_dir), "--findings", str(fpath)).returncode, 0)
+
+        # Execute report_page.html buildDecisionsMarkdown() in Node VM (when available) AND test pipe '|' inside co_visibility_loss / optionLabel (F5, F10)
+        import shutil as _shutil
+
+        node_bin = _shutil.which("node")
+        if node_bin:
+            js_covis_harness = self.run_dir / "eval_covis_report.js"
+            js_covis_harness.write_text(
+                """
+                const fs = require('fs');
+                const vm = require('vm');
+                const html = fs.readFileSync(process.argv[2], 'utf8');
+                const jsonRaw = html.match(/<script id="report-data" type="application\\/json">([\\s\\S]*?)<\\/script>/)[1];
+                const jsCode = html.match(/<script>([\\s\\S]*?)<\\/script>/)[1];
+                function makeNode(tag) {
+                  return {
+                    tagName: tag, className: '', textContent: '', value: '', type: '', name: '',
+                    checked: true, open: false, style: {}, children: [],
+                    classList: { toggle(){}, add(){}, remove(){} },
+                    appendChild(c){ this.children.push(c); return c; },
+                    removeChild(c){ return c; },
+                    append(...cs){ this.children.push(...cs); },
+                    querySelector(){ return makeNode('input'); },
+                    dispatchEvent(){}, focus(){}, select(){}
+                  };
+                }
+                const byId = {};
+                ['r-title','r-subtitle','r-pills','sec-blueprint','sec-forks','sec-bundle','sec-unval','sec-ledger',
+                 'dec-summary','proto-check','proto-label','copy-btn','export-btn','copy-fallback','copy-fallback-msg','copy-fallback-ta'
+                ].forEach(id => { byId[id] = makeNode('div'); });
+                byId['report-data'] = { textContent: jsonRaw };
+                const ctx = {
+                  document: {
+                    getElementById(id){ return byId[id] || makeNode('div'); },
+                    createElement(t){ return makeNode(t); },
+                    createTextNode(t){ return { textContent: t }; },
+                    body: makeNode('body'),
+                    execCommand(){ return false; }
+                  },
+                  navigator: {}, Blob: function(){}, URL: { createObjectURL(){ return ''; } }, setTimeout: () => {}
+                };
+                vm.createContext(ctx);
+                vm.runInContext(jsCode, ctx);
+                const mdOptA = ctx.buildDecisionsMarkdown();
+                // Simulate clicking Option B radio (flat-preserving option -> must omit co-visibility trade-off!)
+                const forkCard = byId['sec-forks'].children[1];
+                const optList = forkCard.children.find(c => c.className === 'opt-list');
+                const optBRadio = optList.children[1].children[0];
+                optBRadio.onchange();
+                const mdOptB = ctx.buildDecisionsMarkdown();
+                process.stdout.write(JSON.stringify({ mdOptA, mdOptB }));
+                """,
+                encoding="utf-8",
+            )
+            nr_covis = subprocess.run([node_bin, str(js_covis_harness), str(self.run_dir / "report.html")], capture_output=True, text=True)
+            self.assertEqual(nr_covis.returncode, 0, nr_covis.stderr)
+            covis_js_out = json.loads(nr_covis.stdout)
+            self.assertIn("同屏可见性代价: 22 个低频 TLS 证书", covis_js_out["mdOptA"])
+            self.assertNotIn("同屏可见性代价:", covis_js_out["mdOptB"])
+
+            dec_from_js = self.run_dir / "decisions_from_js.md"
+            dec_from_js.write_text(covis_js_out["mdOptA"], encoding="utf-8")
+            pb_js = self.run_cli("prototype-brief", "--dir", str(self.run_dir), "--decisions", str(dec_from_js))
+            self.assertEqual(pb_js.returncode, 0, pb_js.stderr)
+            pb_js_txt = Path(json.loads(pb_js.stdout)["prototype_brief"]).read_text(encoding="utf-8")
+            self.assertIn("已确认的同屏可见性取舍", pb_js_txt)
+            self.assertNotIn("用户批注", pb_js_txt)
+
+        # Pipe '|' inside optionLabel and co_visibility_loss must NOT fabricate a fake User note (F5)
         dec_covis = self.run_dir / "decisions_covis.md"
         dec_covis.write_text(
             "# Demo — 拍板清单\n\n"
-            "- [ACCEPT:A] **F01** (hide_advanced): 收纳 30 字段配置表单中的 22 项低频参数 — 选 A: 收纳 22 项低频参数进折叠面板，首屏聚焦 8 个必填项 | 同屏可见性代价: 22 个低频 TLS 证书与退避重试输入框收进「高级连接参数 (22) ▸」后不再默认同屏展开\n",
+            "- [ACCEPT:A] **F01** (hide_advanced): 收纳 30 字段配置表单中的 22 项低频参数 — 选 A: 拆为 Tab A | Tab B 两栏 | 同屏可见性代价: 拆为 Core | Advanced 两页签后 22 项不再默认同屏展开\n",
             encoding="utf-8",
         )
         pb_covis = self.run_cli("prototype-brief", "--dir", str(self.run_dir), "--decisions", str(dec_covis))
@@ -1723,6 +1825,30 @@ class WalkthroughTest(unittest.TestCase):
             },
         )
         self.assertEqual(conf.returncode, 0, conf.stderr)
+
+        # setup-page HTML must embed style_reference, protected_areas, and co_visible_blocks, and pipe-string co_visible_blocks must round-trip cleanly (F13, F14)
+        sp_res = self.run_cli("setup-page", "--dir", str(self.run_dir))
+        self.assertEqual(sp_res.returncode, 0, sp_res.stderr)
+        setup_html_text = Path(json.loads(sp_res.stdout)["setup_html"]).read_text(encoding="utf-8")
+        self.assertIn("artificialanalysis.ai", setup_html_text)
+        self.assertIn("产品墙渐变卡片格调", setup_html_text)
+        self.assertIn("15 列全量切片热力矩阵", setup_html_text)
+        self.assertIn("co-visible-blocks", setup_html_text)
+
+        pipe_conf = self.run_cli(
+            "confirm-setup",
+            "--dir",
+            str(self.run_dir),
+            "--json",
+            "-",
+            stdin_data={
+                "co_visible_blocks": [
+                    "首页 (/) | same_page_scroll | 受众预测 v0.1, 描述找达人 v2.2, 相似找达人",
+                    "描述找达人榜 | same_screen | 15 列全量切片热力矩阵",
+                ]
+            },
+        )
+        self.assertEqual(pipe_conf.returncode, 0, pipe_conf.stderr)
 
         # Beat A blind_prompt MUST NOT leak style_reference, protected_areas, or co_visible_blocks
         bp = self.run_cli("blind-prompt", "--dir", str(self.run_dir), "--role", "eng")
@@ -1847,15 +1973,21 @@ class WalkthroughTest(unittest.TestCase):
             0,
         )
 
-        # 1. snapshot-script must output valid executable browser JS (verified via Node --check when available)
+        # 1. snapshot-script (both plain and --include-dom-export) must output valid executable browser JS (F8, F14)
         snap_js_path = self.run_dir / "extract_snapshot.js"
         ss = self.run_cli("snapshot-script", "--out", str(snap_js_path))
         self.assertEqual(ss.returncode, 0, ss.stderr)
         self.assertTrue(snap_js_path.is_file())
+        snap_dom_js_path = self.run_dir / "extract_snapshot_dom.js"
+        ss_dom = self.run_cli("snapshot-script", "--include-dom-export", "--out", str(snap_dom_js_path))
+        self.assertEqual(ss_dom.returncode, 0, ss_dom.stderr)
+        self.assertTrue(snap_dom_js_path.is_file())
         node_bin = _shutil.which("node")
         if node_bin:
             chk_js = subprocess.run([node_bin, "--check", str(snap_js_path)], capture_output=True, text=True)
             self.assertEqual(chk_js.returncode, 0, chk_js.stderr)
+            chk_dom_js = subprocess.run([node_bin, "--check", str(snap_dom_js_path)], capture_output=True, text=True)
+            self.assertEqual(chk_dom_js.returncode, 0, chk_dom_js.stderr)
 
         # 2. Validate findings (F01 only trims right sidebar, zero co_visibility_loss; F04 split is REJECTED by user)
         fpath = self.run_dir / "audit" / "findings.json"
@@ -1984,42 +2116,173 @@ class WalkthroughTest(unittest.TestCase):
         self.assertTrue(good_report["ok"])
         self.assertEqual(good_report["unapproved_dropped_sections"], [])
         self.assertEqual(good_report["unapproved_dropped_columns"], [])
+        self.assertEqual(good_report["unapproved_dropped_rows"], [])
         self.assertEqual(good_report["mutated_numbers"], [])
         self.assertTrue(good_report["needs_visual_signoff"])
         self.assertEqual(good_report["chrome_drift"]["buttons"], 1)
         self.assertEqual(len(good_report["unverifiable_regions"]), 1)
 
-        # 5. Screenshot-pack fallback & uninitialized run_dir clean failure (no .state.lock pollution)
-        sp_rec = self.run_cli("reconcile-prototype", "--dir", str(self.run_dir), "--screenshot-pack-only")
+        # 4b. Accepting flat-preserving recommended Option A on F04 MUST NOT authorize column drops (F1, F7, F10)
+        pb_opt_a = self.run_cli("prototype-brief", "--dir", str(self.run_dir), "--option", "F04:A")
+        self.assertEqual(pb_opt_a.returncode, 0, pb_opt_a.stderr)
+        contract_a = json.loads((self.run_dir / "prototype_contract.json").read_text(encoding="utf-8"))
+        self.assertNotIn("F04", contract_a["approved_co_visibility_losses"])
+        drop_col_snap = json.loads(json.dumps(before_snap, ensure_ascii=False))
+        drop_col_snap["tables"][0]["headers"] = ["", "Strong@10", "IG (20)", "YT (20)"]
+        drop_col_path = self.run_dir / "drop_col_snap.json"
+        drop_col_path.write_text(json.dumps(drop_col_snap, ensure_ascii=False), encoding="utf-8")
+        rec_opt_a = self.run_cli(
+            "reconcile-prototype", "--dir", str(self.run_dir), "--before", str(before_path), "--after", str(drop_col_path)
+        )
+        self.assertEqual(rec_opt_a.returncode, 1)
+        self.assertIn("T3 小众 (9)", json.dumps(json.loads(rec_opt_a.stdout)["unapproved_dropped_columns"], ensure_ascii=False))
+
+        # 4c. Accepting split Option B on F04 (with explicit loss mentioning T3 小众 (9)) authorizes ONLY that drop;
+        #     also test deleted row blocking, fabricated number in '—' cell blocking, shared-prefix sibling detection,
+        #     style_drift alone triggering needs_visual_signoff, clarified_fact_topics exemption, and pure 'pass' verdict (F1..F4, F10)
+        fpath_b = json.loads(fpath.read_text(encoding="utf-8"))
+        fpath_b["findings"][1]["decision_options"][1]["co_visibility_loss"] = "拆为两组页签后 T3 小众 (9) 列移入第二页签不再默认同屏可见"
+        fpath.write_text(json.dumps(fpath_b, ensure_ascii=False), encoding="utf-8")
+        self.assertEqual(self.run_cli("check-findings", "--dir", str(self.run_dir), "--findings", str(fpath)).returncode, 0)
+        pb_opt_b = self.run_cli("prototype-brief", "--dir", str(self.run_dir), "--option", "F04:B")
+        self.assertEqual(pb_opt_b.returncode, 0, pb_opt_b.stderr)
+        rec_opt_b = self.run_cli(
+            "reconcile-prototype", "--dir", str(self.run_dir), "--before", str(before_path), "--after", str(drop_col_path)
+        )
+        self.assertEqual(rec_opt_b.returncode, 0, rec_opt_b.stdout + rec_opt_b.stderr)
+        self.assertEqual(json.loads(rec_opt_b.stdout)["unapproved_dropped_columns"], [])
+
+        # Shared-prefix siblings ('Leaderboard: A' & 'Leaderboard: B'), truncated row ('System Beta' deleted), and '—' -> fake number MUST block!
+        sib_before = {
+            "schema_version": 1,
+            "sections": [{"heading": "Leaderboard: A"}, {"heading": "Leaderboard: B"}],
+            "tables": [
+                {
+                    "caption_or_heading": "Latency Matrix",
+                    "headers": ["Service", "Latency (p50)", "Latency (p99)", "Quota"],
+                    "rows": {
+                        "System Alpha": {"Latency (p50)": ["12"], "Latency (p99)": ["45"], "Quota": []},
+                        "System Beta": {"Latency (p50)": ["15"], "Latency (p99)": ["60"], "Quota": []},
+                    },
+                }
+            ],
+            "chrome_counts": {"buttons": 2, "tabs_or_segments": 0, "pills_or_badges": 0, "drawers_or_details": 0},
+            "style_tokens": {"body_bg": "rgb(255, 255, 255)", "heading_font": "Inter", "card_radii": ["8px"], "card_shadows": []},
+            "unverifiable_regions": [],
+        }
+        sib_after_bad = {
+            "schema_version": 1,
+            "sections": [{"heading": "Leaderboard: A"}],
+            "tables": [
+                {
+                    "caption_or_heading": "Latency Matrix",
+                    "headers": ["Service", "Latency (p50)", "Quota"],
+                    "rows": {
+                        "System Alpha": {"Latency (p50)": ["12"], "Quota": ["999"]},
+                    },
+                }
+            ],
+            "chrome_counts": {"buttons": 2, "tabs_or_segments": 0, "pills_or_badges": 0, "drawers_or_details": 0},
+            "style_tokens": {"body_bg": "rgb(255, 255, 255)", "heading_font": "Inter", "card_radii": ["8px"], "card_shadows": []},
+            "unverifiable_regions": [],
+        }
+        sib_b_p = self.run_dir / "sib_before.json"
+        sib_a_p = self.run_dir / "sib_after_bad.json"
+        sib_b_p.write_text(json.dumps(sib_before), encoding="utf-8")
+        sib_a_p.write_text(json.dumps(sib_after_bad), encoding="utf-8")
+        sib_rec = self.run_cli("reconcile-prototype", "--dir", str(self.run_dir), "--before", str(sib_b_p), "--after", str(sib_a_p))
+        self.assertEqual(sib_rec.returncode, 1)
+        sib_rep = json.loads(sib_rec.stdout)
+        self.assertIn("Leaderboard: B", sib_rep["unapproved_dropped_sections"])
+        self.assertIn("Latency (p99)", json.dumps(sib_rep["unapproved_dropped_columns"]))
+        self.assertIn("System Beta", json.dumps(sib_rep["unapproved_dropped_rows"]))
+        self.assertIn("999", json.dumps(sib_rep["mutated_numbers"]))
+
+        # Pure 'pass' verdict (zero drift, zero unverifiable_regions) vs style_drift alone vs clarified_fact_topics exemption
+        pure_rec = self.run_cli("reconcile-prototype", "--dir", str(self.run_dir), "--before", str(sib_b_p), "--after", str(sib_b_p))
+        self.assertEqual(pure_rec.returncode, 0, pure_rec.stdout)
+        pure_rep = json.loads(pure_rec.stdout)
+        self.assertEqual(pure_rep["verdict"], "pass")
+        self.assertFalse(pure_rep["needs_visual_signoff"])
+
+        style_only_snap = json.loads(json.dumps(sib_before))
+        style_only_snap["style_tokens"]["body_bg"] = "rgb(250, 249, 246)"
+        style_only_p = self.run_dir / "style_only.json"
+        style_only_p.write_text(json.dumps(style_only_snap), encoding="utf-8")
+        style_rec = self.run_cli("reconcile-prototype", "--dir", str(self.run_dir), "--before", str(sib_b_p), "--after", str(style_only_p))
+        self.assertEqual(style_rec.returncode, 0)
+        style_rep = json.loads(style_rec.stdout)
+        self.assertEqual(style_rep["verdict"], "pass_needs_visual_signoff")
+        self.assertTrue(style_rep["needs_visual_signoff"])
+        self.assertIn("body_bg", style_rep["style_drift"])
+
+        dec_clar = self.run_dir / "dec_clar.json"
+        dec_clar.write_text(
+            json.dumps({"F01": "accept", "F04": "reject", "_fact_clarifications": [{"topic": "Latency (p50)", "note": "Authoritative p50 is 14ms"}]}),
+            encoding="utf-8",
+        )
+        self.assertEqual(self.run_cli("prototype-brief", "--dir", str(self.run_dir), "--decisions", str(dec_clar)).returncode, 0)
+        clar_snap = json.loads(json.dumps(sib_before))
+        clar_snap["tables"][0]["rows"]["System Alpha"]["Latency (p50)"] = ["14"]
+        clar_p = self.run_dir / "clar_snap.json"
+        clar_p.write_text(json.dumps(clar_snap), encoding="utf-8")
+        clar_rec = self.run_cli("reconcile-prototype", "--dir", str(self.run_dir), "--before", str(sib_b_p), "--after", str(clar_p))
+        self.assertEqual(clar_rec.returncode, 0, clar_rec.stdout)
+        self.assertEqual(json.loads(clar_rec.stdout)["mutated_numbers"], [])
+
+        # 5. --screenshot-pack-only must be rejected in live mode and allowed in screenshot-pack mode (F11)
+        sp_live_bad = self.run_cli("reconcile-prototype", "--dir", str(self.run_dir), "--screenshot-pack-only")
+        self.assertNotEqual(sp_live_bad.returncode, 0)
+
+        sp_dir = self.tmp / "sp_run_v15"
+        sp_cfg = self.base_init_cfg(mode="screenshot-pack", urls=[], screenshot_pack=[str(self.png1)])
+        self.assertEqual(self.run_cli("init", "--dir", str(sp_dir), "--json", "-", stdin_data=sp_cfg).returncode, 0)
+        (sp_dir / "prototype_contract.json").write_text(json.dumps({"accepted_ids": []}), encoding="utf-8")
+        sp_rec = self.run_cli("reconcile-prototype", "--dir", str(sp_dir), "--screenshot-pack-only")
         self.assertEqual(sp_rec.returncode, 0, sp_rec.stderr)
-        self.assertEqual(json.loads(sp_rec.stdout)["verdict"], "unverifiable_screenshot_pack")
+        sp_rep = json.loads(sp_rec.stdout)
+        self.assertEqual(sp_rep["verdict"], "unverifiable_screenshot_pack")
+        self.assertIn("reconcile_report", sp_rep)
 
         bogus_dir = self.tmp / "uninitialized_dir"
         bad_dir_res = self.run_cli("confirm-setup", "--dir", str(bogus_dir), "--json", "-", stdin_data={})
         self.assertNotEqual(bad_dir_res.returncode, 0)
         self.assertFalse((bogus_dir / ".state.lock").exists())
 
-        # Execute SNAPSHOT_EXTRACTOR_JS in Node mock DOM when node is available
+        # Execute SNAPSHOT_EXTRACTOR_JS (--include-dom-export) in Node mock DOM covering multi-row colspan thead, empty first checkbox cell, canvas, virtualized list, and cross-origin stylesheet SecurityError (F3, F8, F14)
         if node_bin:
             dom_eval = self.run_dir / "test_snap_dom.js"
             dom_eval.write_text(
                 f"""
                 const fs = require('fs');
                 const vm = require('vm');
-                const code = fs.readFileSync({json.dumps(str(snap_js_path))}, 'utf8');
+                const code = fs.readFileSync({json.dumps(str(snap_dom_js_path))}, 'utf8');
                 const protoBtn = {{ tagName: 'BUTTON', innerText: 'Preview Toggle', closest: sel => true, getBoundingClientRect: () => ({{width:80,height:24,top:10}}) }};
                 const h2 = {{ tagName: 'H2', innerText: '受众预测 v0.1', textContent: '受众预测 v0.1', closest: () => false, getBoundingClientRect: () => ({{width:400,height:32,top:120}}) }};
+                const tdCb = {{ tagName: 'TD', innerText: '', closest: () => false }};
                 const td0 = {{ tagName: 'TD', innerText: 'System Alpha', closest: () => false }};
                 const td1 = {{ tagName: 'TD', innerText: '52.0%', closest: () => false }};
-                const tr = {{ tagName: 'TR', closest: () => false, getBoundingClientRect: () => ({{width:600,height:30,top:200}}), querySelectorAll: () => [td0, td1] }};
-                const th0 = {{ tagName: 'TH', innerText: '' }};
-                const th1 = {{ tagName: 'TH', innerText: 'IG (20)' }};
+                const td2 = {{ tagName: 'TD', innerText: '32.0%', closest: () => false }};
+                const tr = {{ tagName: 'TR', closest: () => false, getBoundingClientRect: () => ({{width:600,height:30,top:200}}), querySelectorAll: () => [tdCb, td0, td1, td2] }};
+                const thGroup0 = {{ tagName: 'TH', innerText: '', colSpan: 2, rowSpan: 2 }};
+                const thGroup1 = {{ tagName: 'TH', innerText: 'Platform Slices', colSpan: 2, rowSpan: 1 }};
+                const thSub1 = {{ tagName: 'TH', innerText: 'IG (20)', colSpan: 1, rowSpan: 1 }};
+                const thSub2 = {{ tagName: 'TH', innerText: 'YT (20)', colSpan: 1, rowSpan: 1 }};
+                const theadTr0 = {{ tagName: 'TR', closest: () => false, getBoundingClientRect: () => ({{width:600,height:24,top:150}}), querySelectorAll: () => [thGroup0, thGroup1] }};
+                const theadTr1 = {{ tagName: 'TR', closest: () => false, getBoundingClientRect: () => ({{width:600,height:24,top:174}}), querySelectorAll: () => [thSub1, thSub2] }};
                 const tbl = {{
                   tagName: 'TABLE', closest: () => false, parentElement: null, previousElementSibling: h2,
                   getBoundingClientRect: () => ({{width:600,height:120,top:180}}),
                   querySelector: s => null,
-                  querySelectorAll: s => s.includes('thead') ? [th0, th1] : (s === 'tbody tr' ? [tr] : [])
+                  querySelectorAll: s => s === 'thead tr' ? [theadTr0, theadTr1] : (s === 'tbody tr' ? [tr] : [])
                 }};
+                const canvasEl = {{ tagName: 'CANVAS', closest: () => false, getBoundingClientRect: () => ({{width:300,height:200,top:350}}) }};
+                const virtEl = {{ tagName: 'DIV', closest: () => false, getBoundingClientRect: () => ({{width:500,height:300,top:580}}) }};
+                const badSheet = {{
+                  href: 'https://cdn.example.test/app.css',
+                  get cssRules() {{ const e = new Error('Cross-origin'); e.name = 'SecurityError'; throw e; }}
+                }};
+                const okSheet = {{ href: null, cssRules: [{{ cssText: 'body {{ margin: 0; }}' }}] }};
                 const ctx = {{
                   window: {{
                     location: {{ href: 'http://127.0.0.1:4173/' }},
@@ -2027,11 +2290,14 @@ class WalkthroughTest(unittest.TestCase):
                     getComputedStyle: () => ({{ display: 'block', visibility: 'visible', opacity: '1', backgroundColor: 'rgb(255, 255, 255)', fontFamily: 'Source Serif 4', borderRadius: '8px', boxShadow: 'none' }})
                   }},
                   document: {{
-                    body: {{}},
+                    body: {{ innerHTML: '<main>rendered</main>' }},
+                    styleSheets: [okSheet, badSheet],
                     querySelectorAll: sel => {{
                       if (sel === 'h1, h2, h3') return [h2];
                       if (sel === 'table') return [tbl];
                       if (sel.startsWith('button')) return [protoBtn];
+                      if (sel === 'canvas') return [canvasEl];
+                      if (sel.includes('aria-rowcount')) return [virtEl];
                       return [];
                     }}
                   }}
@@ -2045,9 +2311,16 @@ class WalkthroughTest(unittest.TestCase):
             self.assertEqual(nr.returncode, 0, nr.stderr)
             snap_out = json.loads(nr.stdout)
             self.assertEqual(snap_out["sections"][0]["heading"], "受众预测 v0.1")
+            self.assertEqual(snap_out["tables"][0]["key_col_index"], 1)
             self.assertEqual(snap_out["tables"][0]["rows"]["System Alpha"]["IG (20)"], ["52.0"])
+            self.assertEqual(snap_out["tables"][0]["rows"]["System Alpha"]["YT (20)"], ["32.0"])
             # Prototype preview bar button MUST be ignored!
             self.assertEqual(snap_out["chrome_counts"]["buttons"], 0)
+            self.assertIn("body { margin: 0; }", snap_out["inlined_css"])
+            self.assertEqual(len(snap_out["skipped_stylesheets"]), 1)
+            self.assertEqual(snap_out["skipped_stylesheets"][0]["href"], "https://cdn.example.test/app.css")
+            unver_kinds = {u["kind"] for u in snap_out["unverifiable_regions"]}
+            self.assertEqual(unver_kinds, {"canvas", "virtual_list", "cross_origin_stylesheet"})
 
 
 if __name__ == "__main__":

@@ -298,13 +298,22 @@ if ((R.attention_cards || []).length) {
     (c.after_top_focal_points || []).forEach(fp => ol.appendChild(el('li', fp)));
     wrap.appendChild(ol);
     if ((c.dispositions || []).length) {
+      const hasLinks = c.dispositions.some(d => d && String(d.finding_id || '').trim());
       const dt = el('table');
       const dh = el('tr');
       (zh ? ['现有元素', '去向动作', '落点说明'] : ['Current element', 'Action', 'Destination']).forEach(h => dh.appendChild(el('th', h)));
       dt.appendChild(dh);
       c.dispositions.forEach(d => {
+        if (!d) return;
         const tr = el('tr');
-        [d.element || '', d.action || '', d.destination || ''].forEach(v => tr.appendChild(el('td', v)));
+        const dfid = String(d.finding_id || '').trim();
+        const dopt = String(d.option_id || '').trim();
+        const actLow = String(d.action || '').trim().toLowerCase();
+        let scopeTag = '';
+        if (dfid && dopt) scopeTag = '[' + dfid + ':' + dopt + '] ';
+        else if (dfid) scopeTag = '[' + dfid + '] ';
+        else if (hasLinks && actLow !== 'keep' && actLow !== '保留') scopeTag = zh ? '[未绑定建议] ' : '[Unlinked] ';
+        [d.element || '', d.action || '', scopeTag + (d.destination || '')].forEach(v => tr.appendChild(el('td', v)));
         dt.appendChild(tr);
       });
       wrap.appendChild(dt);
@@ -331,7 +340,14 @@ if (!forkFindings.length) {
   forkFindings.forEach((f, idx) => {
     const opts = f.decision_options || [];
     const recOpt = opts.find(o => o.recommended) || opts[0] || { id: 'A', label: f.one_line_summary || f.title };
-    decisions[f.id] = { status: 'accept', option: recOpt.id, optionLabel: recOpt.label, keepCurrent: Boolean(recOpt.keep_current), note: '' };
+    const optCoVis = o => {
+      if (!o || o.keep_current || o.preserves_co_visibility) return '';
+      if (Object.prototype.hasOwnProperty.call(o, 'effective_co_visibility_loss')) {
+        return String(o.effective_co_visibility_loss || '').trim();
+      }
+      return String(f.co_visibility_loss || '').trim();
+    };
+    decisions[f.id] = { status: 'accept', option: recOpt.id, optionLabel: recOpt.label, keepCurrent: Boolean(recOpt.keep_current), coVisLoss: optCoVis(recOpt), note: '' };
 
     const card = el('article', undefined, 'fork-card');
     const head = el('div', undefined, 'fork-head');
@@ -373,6 +389,7 @@ if (!forkFindings.length) {
         decisions[f.id].option = o.id;
         decisions[f.id].optionLabel = o.label;
         decisions[f.id].keepCurrent = Boolean(o.keep_current);
+        decisions[f.id].coVisLoss = optCoVis(o);
         refreshForkUI();
       };
       const body = el('div', undefined, 'opt-body');
@@ -398,6 +415,7 @@ if (!forkFindings.length) {
       decisions[f.id].option = '';
       decisions[f.id].optionLabel = '';
       decisions[f.id].keepCurrent = false;
+      decisions[f.id].coVisLoss = '';
       refreshForkUI();
     };
     const skipBody = el('div', zh ? '暂不改动此项（保持现状）' : 'Skip / Keep current behavior unchanged', 'opt-body');
@@ -634,7 +652,7 @@ function buildDecisionsMarkdown() {
     if (d.status === 'accept' && d.option && d.optionLabel) {
       parts.push((zh ? `选 ${d.option}: ` : `Option ${d.option}: `) + String(d.optionLabel).replace(/\s+/g, ' ').trim());
     }
-    const cleanCoVis = String(f.co_visibility_loss || '').replace(/\s+/g, ' ').trim();
+    const cleanCoVis = String((d && Object.prototype.hasOwnProperty.call(d, 'coVisLoss') ? d.coVisLoss : f.co_visibility_loss) || '').replace(/\s+/g, ' ').trim();
     if (d.status === 'accept' && cleanCoVis && !d.keepCurrent) {
       parts.push((zh ? '同屏可见性代价: ' : 'Co-visibility trade-off: ') + cleanCoVis);
     }

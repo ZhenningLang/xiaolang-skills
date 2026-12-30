@@ -54,6 +54,8 @@
     <input type="text" id="style-ref">
     <label for="protected-areas" id="lbl-protected">Parts you like — do not touch (one per line, optional)</label>
     <textarea id="protected-areas"></textarea>
+    <label for="co-visible-blocks" id="lbl-covis">Co-visible blocks / tables (`Page | same_screen or same_page_scroll | item1, item2`, one per line)</label>
+    <textarea id="co-visible-blocks"></textarea>
     <label for="locked-rules" id="lbl-locked">Team-locked business rules (one per line)</label>
     <textarea id="locked-rules"></textarea>
     <label for="forbidden-actions" id="lbl-forbidden">Extra forbidden actions (one per line)</label>
@@ -84,6 +86,7 @@ if (zh) {
   document.getElementById('lbl-rules').textContent = '已锁定规则、对标参考站与只读红线';
   document.getElementById('lbl-style-ref').textContent = '有没有照着做的参考网站？（可选）';
   document.getElementById('lbl-protected').textContent = '现有页面哪些地方你喜欢、别动？（每行一条，可选）';
+  document.getElementById('lbl-covis').textContent = '当前同屏 / 同页连续可见区块清单（格式：页面 | same_screen 或 same_page_scroll | 区块1, 区块2）';
   document.getElementById('lbl-locked').textContent = '团队已锁定业务规则（每行一条）';
   document.getElementById('lbl-forbidden').textContent = '额外禁碰操作（每行一条）';
   document.getElementById('lbl-notes').textContent = '补充说明（可选）';
@@ -102,6 +105,13 @@ document.getElementById('sample-mode').value = data.sample_mode;
 document.getElementById('single-reason').value = data.single_sample_reason || '';
 document.getElementById('style-ref').value = data.style_reference || '';
 document.getElementById('protected-areas').value = (data.protected_areas || []).join('\n');
+document.getElementById('co-visible-blocks').value = (data.co_visible_blocks || []).map(b => {
+  if (typeof b === 'string') return b;
+  const p = (b && b.page) || 'Page';
+  const sc = (b && b.scope) || 'same_screen';
+  const items = Array.isArray(b && b.items) ? b.items.join(', ') : '';
+  return p + ' | ' + sc + ' | ' + items;
+}).filter(Boolean).join('\n');
 document.getElementById('locked-rules').value = (data.locked_rules || []).join('\n');
 document.getElementById('forbidden-actions').value = (data.forbidden_actions || []).join('\n');
 
@@ -127,6 +137,7 @@ function buildPayload() {
     single_sample_reason: document.getElementById('single-reason').value.trim(),
     style_reference: document.getElementById('style-ref').value.trim(),
     protected_areas: lines('protected-areas'),
+    co_visible_blocks: lines('co-visible-blocks'),
     locked_rules: lines('locked-rules'),
     forbidden_actions: lines('forbidden-actions'),
     notes: document.getElementById('notes').value.trim(),
@@ -145,8 +156,20 @@ document.getElementById('confirm-btn').addEventListener('click', async () => {
         body: JSON.stringify(payload),
       });
       if (res.ok) {
+        statusEl.style.color = '';
+        fb.style.display = 'none';
         statusEl.textContent = zh ? '已确认，可以关闭此页返回终端。' : 'Confirmed. You may close this tab.';
         document.getElementById('confirm-btn').disabled = true;
+        return;
+      }
+      if (res.status >= 400 && res.status < 500) {
+        let errMsg = '';
+        try {
+          const errJson = await res.json();
+          errMsg = (errJson && errJson.error) || '';
+        } catch (_) {}
+        statusEl.style.color = '#b91c1c';
+        statusEl.textContent = errMsg || (zh ? '提交校验未通过，请补全必填字段后重试。' : 'Validation failed; please fill required fields and retry.');
         return;
       }
     } catch (_) {}

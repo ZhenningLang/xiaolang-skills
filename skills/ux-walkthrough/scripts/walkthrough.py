@@ -204,7 +204,21 @@ def normalize_co_visible_blocks(raw: object) -> list[dict]:
     out: list[dict] = []
     for entry in raw:
         if isinstance(entry, str) and entry.strip():
-            out.append({"page": "Page", "scope": "same_screen", "items": [entry.strip()]})
+            s = entry.strip()
+            if "|" in s:
+                parts = [p.strip() for p in s.split("|")]
+                if len(parts) >= 3 and parts[1] in {"same_screen", "same_page_scroll"}:
+                    page = parts[0] or "Page"
+                    scope = parts[1]
+                    items = [x.strip() for x in re.split(r"[,，·]", "|".join(parts[2:])) if x.strip()]
+                else:
+                    page = parts[0] or "Page"
+                    scope = "same_screen"
+                    items = [x.strip() for x in re.split(r"[,，·]", "|".join(parts[1:])) if x.strip()]
+                if items:
+                    out.append({"page": page, "scope": scope, "items": items})
+            else:
+                out.append({"page": "Page", "scope": "same_screen", "items": [s]})
         elif isinstance(entry, dict):
             page = str(entry.get("page", "Page")).strip() or "Page"
             scope = str(entry.get("scope", "same_screen")).strip()
@@ -424,6 +438,7 @@ def render_setup_html(state: dict, csrf_token: str = "", server_mode: bool = Fal
         "locked_rules": state["locked_rules"],
         "style_reference": state.get("style_reference", ""),
         "protected_areas": state.get("protected_areas", []),
+        "co_visible_blocks": state.get("co_visible_blocks", []),
         "forbidden_actions": state["forbidden_actions"],
         "shared_account": state["shared_account"],
         "execution_mode": state["execution_mode"],
@@ -538,7 +553,17 @@ def cmd_serve_setup(args: argparse.Namespace) -> int:
                 latest_state = load_json(run_dir / "state.json")
                 apply_setup_confirmation(latest_state, body)
                 if latest_state["sample_mode"] == "single" and not latest_state["single_sample_reason"]:
-                    self.send_error(400)
+                    err_msg = (
+                        "单样本模式必须填写单样本理由 (single_sample_reason)。"
+                        if latest_state.get("lang") == "zh"
+                        else "sample_mode='single' requires a non-empty single_sample_reason."
+                    )
+                    err_bytes = json.dumps({"ok": False, "error": err_msg}, ensure_ascii=False).encode("utf-8")
+                    self.send_response(400)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Content-Length", str(len(err_bytes)))
+                    self.end_headers()
+                    self.wfile.write(err_bytes)
                     return
                 save_json(run_dir / "state.json", latest_state)
             confirmed_html = run_dir / "setup" / "confirmed.html"
@@ -1119,6 +1144,20 @@ def validate_single_finding(
                     errs.append(f"duplicate decision_options id {oid!r}")
                 else:
                     seen_opt_ids.add(oid.upper())
+                if isinstance(opt, dict):
+                    opt_cv = opt.get("co_visibility_loss")
+                    if opt_cv is not None and not isinstance(opt_cv, str):
+                        errs.append(f"decision_options[{oi}].co_visibility_loss must be a string when provided")
+                    opt_fix = str(opt.get("fix_proposal") or opt.get("detail") or "").strip()
+                    if opt_fix and action not in {"delete_noise", "exception_inline_cue"}:
+                        low_opt_fix = opt_fix.lower()
+                        for banned in PATCH_PHRASES_BANNED:
+                            if banned in low_opt_fix:
+                                errs.append(
+                                    f"decision_options[{oi}] fix_proposal contains additive patch phrase {banned!r}; "
+                                    "use structural subtraction or justify exception_inline_cue"
+                                )
+                                break
 
     return [f"{fid}: {e}" for e in errs], ev_record
 
@@ -1170,7 +1209,11 @@ def cmd_check_findings(args: argparse.Namespace) -> int:
                             optional_top_errors.append(f"attention_cards[{i}].dispositions must be a list when provided")
                         else:
                             known_fids_upper = {
-                                str(it.get("id", "")).strip().upper()
+                                str(it.get("id", "")).strip().upper(): {
+                                    str(o.get("id", "")).strip().upper()
+                                    for o in (it.get("decision_options") or [])
+                                    if isinstance(o, dict) and str(o.get("id", "")).strip()
+                                }
                                 for it in raw_findings
                                 if isinstance(it, dict) and str(it.get("id", "")).strip()
                             }
@@ -1179,9 +1222,14 @@ def cmd_check_findings(args: argparse.Namespace) -> int:
                                     optional_top_errors.append(f"attention_cards[{i}].dispositions[{di}] must be an object")
                                     continue
                                 dfid = str(disp.get("finding_id", "")).strip()
+                                dopt = str(disp.get("option_id", "")).strip()
                                 if dfid and dfid.upper() not in known_fids_upper:
                                     optional_top_errors.append(
                                         f"attention_cards[{i}].dispositions[{di}] references unknown finding_id {dfid!r}"
+                                    )
+                                elif dfid and dopt and dopt.upper() not in known_fids_upper[dfid.upper()]:
+                                    optional_top_errors.append(
+                                        f"attention_cards[{i}].dispositions[{di}] references unknown option_id {dopt!r} on finding {dfid!r}"
                                     )
 
         blueprint_errors: list[str] = []
@@ -1341,12 +1389,36 @@ def shorten_plain(text: str, limit: int) -> str:
     return clean if len(clean) <= limit else clean[: limit - 1].rstrip() + "…"
 
 
+def _looks_like_split_or_hide_directive(text: str) -> bool:
+    return bool(
+        re.search(
+            r"拆|收进|折叠|收起|隐藏|切换|移出首屏|下移至次屏|取消[^\s，。；]{0,6}翻牌|\b(?:split|fold|collapse|hide|demote|tabs?)\b",
+            text or "",
+            re.IGNORECASE,
+        )
+    )
+
+
+def _looks_like_flat_preserve_option(text: str) -> bool:
+    if not text or _looks_like_split_or_hide_directive(text):
+        return False
+    return bool(
+        re.search(
+            r"保持|保留|维持|平铺|同表|不拆|不收|\b(?:keep|preserve|retain|stay|flat)\b",
+            text,
+            re.IGNORECASE,
+        )
+    )
+
+
 def normalize_finding_for_decision(f: dict, lang: str) -> dict:
     zh = lang == "zh"
     fc = dict(f)
+    top_fix = str(fc.get("fix_proposal") or "").strip()
+    top_rep = str(fc.get("replaces_or_demotes") or "").strip()
     one_line = str(fc.get("one_line_summary", "")).strip()
     if not one_line:
-        one_line = shorten_plain(str(fc.get("fix_proposal", "")), 58 if zh else 96)
+        one_line = shorten_plain(top_fix, 58 if zh else 96)
     fc["one_line_summary"] = one_line
     co_vis_str = str(fc.get("co_visibility_loss") or "").strip()
     fc["co_visibility_loss"] = co_vis_str
@@ -1382,6 +1454,10 @@ def normalize_finding_for_decision(f: dict, lang: str) -> dict:
             for idx, o in enumerate(raw_opts):
                 if not isinstance(o, dict):
                     continue
+                keep_cur = bool(o.get("keep_current", False))
+                pres_covis = bool(o.get("preserves_co_visibility", False)) or keep_cur
+                has_own_cv = "co_visibility_loss" in o and o.get("co_visibility_loss") is not None
+                own_cv = str(o.get("co_visibility_loss") or "").strip() if has_own_cv else ""
                 norm_opts.append(
                     {
                         "id": str(o.get("id", chr(65 + idx))).strip(),
@@ -1389,9 +1465,49 @@ def normalize_finding_for_decision(f: dict, lang: str) -> dict:
                         "recommended": bool(o.get("recommended")) if has_rec else (idx == 0),
                         "fix_proposal": str(o.get("fix_proposal") or o.get("detail") or "").strip(),
                         "replaces_or_demotes": str(o.get("replaces_or_demotes", "")).strip(),
-                        "keep_current": bool(o.get("keep_current", False)),
+                        "keep_current": keep_cur,
+                        "preserves_co_visibility": pres_covis,
+                        "_has_own_covis": has_own_cv,
+                        "_own_covis": own_cv,
                     }
                 )
+            any_explicit_cv = any(no["_has_own_covis"] for no in norm_opts)
+            norm_top_fix = re.sub(r"\s+", " ", top_fix).strip().lower()
+            matching_top_ids = {
+                no["id"]
+                for no in norm_opts
+                if norm_top_fix and re.sub(r"\s+", " ", no["fix_proposal"]).strip().lower() == norm_top_fix
+            }
+            top_is_split_or_hide = _looks_like_split_or_hide_directive(f"{top_fix} {top_rep}")
+            for no in norm_opts:
+                opt_text = f"{no['label']} {no['fix_proposal']}".strip()
+                flat_preserve = no["preserves_co_visibility"] or _looks_like_flat_preserve_option(opt_text)
+                if no["preserves_co_visibility"]:
+                    eff_cv = ""
+                elif no["_has_own_covis"]:
+                    eff_cv = no["_own_covis"]
+                elif any_explicit_cv:
+                    eff_cv = ""
+                elif matching_top_ids:
+                    eff_cv = co_vis_str if no["id"] in matching_top_ids else ""
+                elif flat_preserve:
+                    eff_cv = ""
+                else:
+                    eff_cv = co_vis_str
+
+                if no["keep_current"] or no["preserves_co_visibility"]:
+                    inherits_top = False
+                elif matching_top_ids:
+                    inherits_top = no["id"] in matching_top_ids
+                elif flat_preserve and top_is_split_or_hide:
+                    inherits_top = False
+                else:
+                    inherits_top = bool(no["recommended"])
+
+                no["effective_co_visibility_loss"] = eff_cv
+                no["inherits_top_directive"] = inherits_top
+                no.pop("_has_own_covis", None)
+                no.pop("_own_covis", None)
             fc["decision_options"] = norm_opts
         else:
             fc["decision_options"] = [
@@ -1399,12 +1515,23 @@ def normalize_finding_for_decision(f: dict, lang: str) -> dict:
                     "id": "A",
                     "label": one_line or str(fc.get("title", "")),
                     "recommended": True,
+                    "fix_proposal": top_fix,
+                    "replaces_or_demotes": top_rep,
+                    "keep_current": False,
+                    "preserves_co_visibility": False,
+                    "effective_co_visibility_loss": co_vis_str,
+                    "inherits_top_directive": True,
                 },
                 {
                     "id": "B",
                     "label": "保留当前同屏呈现方式，暂不收纳或拆分" if zh else "Keep current on-screen layout without hiding or splitting",
                     "recommended": False,
+                    "fix_proposal": "",
+                    "replaces_or_demotes": "",
                     "keep_current": True,
+                    "preserves_co_visibility": True,
+                    "effective_co_visibility_loss": "",
+                    "inherits_top_directive": False,
                 },
             ]
     else:
@@ -1529,6 +1656,12 @@ def build_report_markdown(run_dir: Path, state: dict, validated: dict) -> str:
             for opt in f.get("decision_options", []):
                 rec_tag = (" **（推荐，默认预选）**" if zh else " **(Recommended default)**") if opt.get("recommended") else ""
                 lines.append(f"- **Option {opt['id']}**: {opt['label']}{rec_tag}")
+                opt_fix = str(opt.get("fix_proposal") or "").strip()
+                if opt_fix and opt_fix != opt.get("label", ""):
+                    lines.append(f"  - {'落地方案' if zh else 'Proposed fix'}: {opt_fix}")
+                opt_rep = str(opt.get("replaces_or_demotes") or "").strip()
+                if opt_rep:
+                    lines.append(f"  - {'首屏挤掉 / 降权项' if zh else 'Replaces / demotes'}: {opt_rep}")
             lines.append("")
 
     if contradictions:
@@ -1608,6 +1741,13 @@ def build_report_markdown(run_dir: Path, state: dict, validated: dict) -> str:
         lines.append(f"- **{'用户遭遇' if zh else 'What the user experienced'}**: {f['what_user_experienced']}")
         lines.append(f"- **{'减法阶梯' if zh else 'Subtraction step'}**: **{act_label}**")
         lines.append(f"- **{'建议改法' if zh else 'Proposed fix'}**: {f['fix_proposal']}")
+        if f.get("is_fork") and any(str(o.get("fix_proposal") or "").strip() for o in f.get("decision_options", [])):
+            lines.append(f"- **{'分叉选项落地方案' if zh else 'Per-option implementation directives'}**:")
+            for opt in f.get("decision_options", []):
+                ofix = str(opt.get("fix_proposal") or opt.get("label") or "").strip()
+                ocv = str(opt.get("effective_co_visibility_loss") or "").strip()
+                cv_note = (f" （{'共视代价' if zh else 'co-visibility trade-off'}: {ocv}）" if ocv else "")
+                lines.append(f"  - **Option {opt['id']}**: {ofix}{cv_note}")
         if f.get("co_visibility_loss"):
             lines.append(f"- **{'同屏可见性代价' if zh else 'Co-visibility trade-off'}**: {f['co_visibility_loss']}")
         if f.get("replaces_or_demotes"):
@@ -1632,11 +1772,25 @@ def build_report_markdown(run_dir: Path, state: dict, validated: dict) -> str:
                 lines.append(f"  {idx}. {fp}")
             disps = [d for d in (card.get("dispositions") or []) if isinstance(d, dict)]
             if disps:
+                has_disp_links = any(str(d.get("finding_id", "")).strip() for d in disps)
                 lines.append("")
                 lines.append("| 现有元素 | 去向动作 | 落点说明 |" if zh else "| Current element | Action | Destination |")
                 lines.append("|:---|:---|:---|")
                 for d in disps:
-                    lines.append(f"| {md_cell(d.get('element', ''))} | {md_cell(d.get('action', ''))} | {md_cell(d.get('destination', ''))} |")
+                    dfid = str(d.get("finding_id", "")).strip()
+                    dopt = str(d.get("option_id", "")).strip()
+                    act_low = str(d.get("action", "")).strip().lower()
+                    if dfid and dopt:
+                        scope_prefix = f"[`{dfid}:{dopt}`] "
+                    elif dfid:
+                        scope_prefix = f"[`{dfid}`] "
+                    elif has_disp_links and act_low not in {"keep", "保留"}:
+                        scope_prefix = "[未绑定建议] " if zh else "[Unlinked] "
+                    else:
+                        scope_prefix = ""
+                    lines.append(
+                        f"| {md_cell(d.get('element', ''))} | {md_cell(d.get('action', ''))} | {scope_prefix}{md_cell(d.get('destination', ''))} |"
+                    )
             lines.append("")
 
     if unval_findings:
@@ -1798,7 +1952,7 @@ def cmd_audit_prompt(args: argparse.Namespace) -> int:
         "   - Fill `redesign_blueprint` (`headline` + `before_after` rows) so a busy product owner grasps what the redesigned UI looks like in 15 seconds (plain words, zero F-IDs or academic terms).\n"
         "   - Extract cross-page/intra-page data mismatches into `fact_contradictions` (compact rows).\n"
         "   - Give EVERY finding a jargon-free `one_line_summary` (`<=45` Chinese chars or `<=85` English chars) and fill `co_visibility_loss` (if the change splits, tabs, folds, or removes content that was previously visible together on the same screen OR the same continuous scrollable page, state in 1 plain sentence what will no longer be seen together; use `\"\"` only when zero co-visible content is lost).\n"
-        "   - **Core co-visibility & fork rule**: NEVER hide a structural split inside the default-checked bundle! NEVER set `needs_owner_decision: false` on `hide_advanced`, `exception_inline_cue`, or any finding with non-empty `co_visibility_loss` (Gate 5 rejects `needs_owner_decision: false` on all three). Give each fork a plain `decision_question` and 2–3 concrete `decision_options` shaped `{\"id\": \"A\", \"label\": \"...\", \"fix_proposal\": \"Exact standalone implementation directive for this option\", \"recommended\": true}` (include one option that preserves co-visible flat comparison whenever splitting a data table/page). Set `needs_owner_decision: false` only on pure zero-loss fixes (broken axes/units, biased highlights, broken links, unsafe modal defaults, verbatim text noise removal).\n"
+        "   - **Core co-visibility & fork rule**: NEVER hide a structural split inside the default-checked bundle! NEVER set `needs_owner_decision: false` on `hide_advanced`, `exception_inline_cue`, or any finding with non-empty `co_visibility_loss` (Gate 5 rejects `needs_owner_decision: false` on all three). Give each fork a plain `decision_question` and 2–3 concrete `decision_options` shaped `{\"id\": \"A\", \"label\": \"...\", \"fix_proposal\": \"Exact standalone implementation directive for this option\", \"co_visibility_loss\": \"Loss incurred by THIS option (use \\\"\\\" if this option preserves flat co-visibility)\", \"replaces_or_demotes\": \"...\", \"keep_current\": false, \"recommended\": true}` (include one option with `\"co_visibility_loss\": \"\"` that preserves co-visible flat comparison whenever splitting a data table/page). Set `needs_owner_decision: false` only on pure zero-loss fixes (broken axes/units, biased highlights, broken links, unsafe modal defaults, verbatim text noise removal).\n"
         "   - Link every non-Keep row in `attention_cards[].dispositions[]` to its owning `\"finding_id\"` (and optional `\"option_id\"`) so unchosen options never leak into downstream prototype briefs.\n"
         "   - Anti-regression rules from production trials: (a) never demand a top banner announcing two unrelated subsystems in `locked_rules` are separate; (b) when merging pages into detail tabs (`combine`), strip repeated header/status cards from child tabs, fold hollow 1–2-field tabs into the main view, and link bidirectionally to canonical peer pages instead of cloning duplicate sub-tabs; (c) separate live runtime failures (red/amber row accent, sorted to top) from non-urgent version/metadata reminders (muted inline text).\n"
         f"   - Banned additive-patch phrases in non-delete/non-exception `fix_proposal`: {banned_preview}, etc.\n"
@@ -1882,12 +2036,12 @@ def extract_note_from_rest(rest: str, title: str, has_option: bool) -> str:
 
     for sep in (" | 批注:", " | Note:", " | note:"):
         if sep in suffix:
-            return suffix.split(sep, 1)[1].strip()
+            return suffix.rsplit(sep, 1)[1].strip()
     for pref in ("批注:", "Note:", "note:"):
         if suffix.startswith(pref):
             return suffix[len(pref) :].strip()
     suffix = re.sub(
-        r"(?:^|\s*\|\s*)(?:同屏可见性代价|Co-visibility trade-off)\s*:[^|]*",
+        r"(?:^|\s*\|\s*)(?:同屏可见性代价|Co-visibility trade-off)\s*:.*$",
         "",
         suffix,
         flags=re.IGNORECASE,
@@ -1895,8 +2049,6 @@ def extract_note_from_rest(rest: str, title: str, has_option: bool) -> str:
     if not suffix:
         return ""
     if has_option and re.match(r"^(?:选|Option)\s+[A-Za-z0-9_-]+\s*:", suffix, re.IGNORECASE):
-        if " | " in suffix:
-            return suffix.split(" | ", 1)[1].strip()
         return ""
     return suffix
 
@@ -2168,13 +2320,32 @@ def cmd_prototype_brief(args: argparse.Namespace) -> int:
         else:
             undecided.append(f)
 
+    chosen_opt_objs: dict[str, dict | None] = {}
+    for f in accepted:
+        fid = str(f["id"])
+        if fid in option_map:
+            chosen_opt_objs[fid], _ = resolve_fork_option(f, option_map[fid])
+        else:
+            chosen_opt_objs[fid] = None
+
+    def _effective_chosen_covis(f: dict) -> str:
+        fid = str(f["id"])
+        cobj = chosen_opt_objs.get(fid)
+        if cobj is not None:
+            if cobj.get("keep_current") or cobj.get("preserves_co_visibility"):
+                return ""
+            if "effective_co_visibility_loss" in cobj:
+                return str(cobj.get("effective_co_visibility_loss") or "").strip()
+        return str(f.get("co_visibility_loss") or "").strip()
+
     explicitly_confirmed_ids: set[str] = set(accept_ids) | set(cli_opt_ids)
     if has_decisions_file:
         explicitly_confirmed_ids.update(fid for fid, st in status_map.items() if st == "accept")
     unconfirmed_hide_fork_ids = [
         str(f["id"])
         for f in accepted
-        if f.get("action_type") == "hide_advanced" and str(f["id"]) not in explicitly_confirmed_ids
+        if (f.get("action_type") == "hide_advanced" or bool(_effective_chosen_covis(f)))
+        and str(f["id"]) not in explicitly_confirmed_ids
     ]
 
     report_only = next_step_mode == "report_only"
@@ -2251,8 +2422,10 @@ def cmd_prototype_brief(args: argparse.Namespace) -> int:
                     f"- **{'拍板选项（最高优先级执行口径）' if zh else 'Selected option (authoritative directive)'}**: **{opt_desc}**{default_suffix}"
                 )
             is_rec_choice = bool((chosen_opt_obj or {}).get("recommended"))
+            inherits_top = bool((chosen_opt_obj or {}).get("inherits_top_directive", is_rec_choice))
             opt_fix = str((chosen_opt_obj or {}).get("fix_proposal") or (chosen_opt_obj or {}).get("detail") or "").strip()
             opt_replaces = str((chosen_opt_obj or {}).get("replaces_or_demotes", "")).strip()
+            eff_covis = _effective_chosen_covis(f)
             if chosen_opt_obj and chosen_opt_obj.get("keep_current"):
                 lines.append(
                     f"- **{'落地方案' if zh else 'Proposed fix'}**: "
@@ -2264,7 +2437,7 @@ def cmd_prototype_brief(args: argparse.Namespace) -> int:
                 )
             elif chosen_opt_obj and opt_fix:
                 lines.append(f"- **{'落地方案' if zh else 'Proposed fix'}**: {opt_fix}")
-            elif chosen_opt_obj and not is_rec_choice:
+            elif chosen_opt_obj and not inherits_top:
                 lines.append(
                     f"- **{'落地方案' if zh else 'Proposed fix'}**: {str(chosen_opt_obj.get('label', '')).strip()}"
                 )
@@ -2278,14 +2451,14 @@ def cmd_prototype_brief(args: argparse.Namespace) -> int:
             effective_replaces = ""
             if chosen_opt_obj:
                 if not chosen_opt_obj.get("keep_current"):
-                    effective_replaces = opt_replaces or (str(f.get("replaces_or_demotes", "")).strip() if is_rec_choice else "")
+                    effective_replaces = opt_replaces or (str(f.get("replaces_or_demotes", "")).strip() if inherits_top else "")
             else:
                 effective_replaces = str(f.get("replaces_or_demotes", "")).strip()
             if effective_replaces:
                 lines.append(f"- **{'首屏挤掉 / 降权项' if zh else 'Replaces / demotes'}**: {effective_replaces}")
-            if f.get("co_visibility_loss") and not (chosen_opt_obj and chosen_opt_obj.get("keep_current")):
+            if eff_covis:
                 lines.append(
-                    f"- **{'已确认的同屏可见性取舍' if zh else 'Approved co-visibility trade-off'}**: {f['co_visibility_loss']}"
+                    f"- **{'已确认的同屏可见性取舍' if zh else 'Approved co-visibility trade-off'}**: {eff_covis}"
                 )
             if f.get("honesty_tag"):
                 lines.append(f"- **{'黑盒诚实标注' if zh else 'Honesty tag'}**: {f['honesty_tag']}")
@@ -2375,19 +2548,29 @@ def cmd_prototype_brief(args: argparse.Namespace) -> int:
         lines.append("")
 
     accepted_id_upper = {str(f["id"]).upper(): str(f["id"]) for f in accepted}
-    chosen_opt_objs: dict[str, dict | None] = {}
-    for f in accepted:
-        fid = str(f["id"])
-        if fid in option_map:
-            chosen_opt_objs[fid], _ = resolve_fork_option(f, option_map[fid])
-        else:
-            chosen_opt_objs[fid] = None
+    cards = validated.get("attention_cards") or []
+    is_legacy_unlinked_archive = (
+        not any(
+            "finding_id" in d
+            for c in cards
+            if isinstance(c, dict)
+            for d in (c.get("dispositions") or [])
+            if isinstance(d, dict)
+        )
+        and not any(
+            "co_visibility_loss" in rf
+            for rf in (validated.get("findings") or [])
+            if isinstance(rf, dict)
+        )
+    )
 
     def _disposition_allowed(d: dict) -> bool:
         act = str(d.get("action", "")).strip().lower()
         raw_dfid = str(d.get("finding_id", "")).strip()
         dopt = str(d.get("option_id", "")).strip()
         if not raw_dfid:
+            if is_legacy_unlinked_archive and bool(accepted):
+                return True
             return act in {"keep", "保留"}
         canonical_fid = accepted_id_upper.get(raw_dfid.upper())
         if not canonical_fid:
@@ -2397,11 +2580,9 @@ def cmd_prototype_brief(args: argparse.Namespace) -> int:
             return act in {"keep", "保留"}
         if dopt:
             return option_map.get(canonical_fid, "").upper() == dopt.upper()
-        if cobj is not None and not bool(cobj.get("recommended")):
+        if cobj is not None and not bool(cobj.get("inherits_top_directive", cobj.get("recommended"))):
             return False
         return True
-
-    cards = validated.get("attention_cards") or []
     if cards:
         lines.append(f"## 5. {'改后注意力预算（首屏落点 <= 3）' if zh else 'Target Attention Budget (<= 3 Primary Focal Points)'}")
         lines.append("")
@@ -2467,10 +2648,9 @@ def cmd_prototype_brief(args: argparse.Namespace) -> int:
     out_path.write_text("\n".join(lines), encoding="utf-8")
 
     approved_covis = {
-        str(f["id"]): str(f.get("co_visibility_loss", "")).strip()
+        str(f["id"]): _effective_chosen_covis(f)
         for f in accepted
-        if str(f.get("co_visibility_loss", "")).strip()
-        and not ((chosen_opt_objs.get(str(f["id"])) or {}).get("keep_current"))
+        if _effective_chosen_covis(f)
     }
     contract_payload = {
         "created_at": now_iso(),
@@ -2558,8 +2738,41 @@ SNAPSHOT_EXTRACTOR_JS = """(() => {
   const tables = [];
   document.querySelectorAll('table').forEach((tbl, tidx) => {
     if (!visible(tbl)) return;
-    const rawTheadCells = Array.from(tbl.querySelectorAll('thead th, thead td')).map((c, idx) => clean(c.innerText || c.textContent) || ('col_' + idx));
-    let headers = rawTheadCells.some(h => !/^col_\d+$/.test(h)) ? rawTheadCells : [];
+    let headers = [];
+    const theadRows = Array.from(tbl.querySelectorAll('thead tr')).filter(visible);
+    if (theadRows.length > 0) {
+      const grid = [];
+      theadRows.forEach((tr, rIdx) => {
+        if (!grid[rIdx]) grid[rIdx] = [];
+        let colPos = 0;
+        Array.from(tr.querySelectorAll('th, td')).forEach(cell => {
+          while (grid[rIdx][colPos] !== undefined) colPos++;
+          const txt = clean(cell.innerText || cell.textContent);
+          const cs = Math.max(1, parseInt(cell.colSpan || (cell.getAttribute && cell.getAttribute('colspan')) || '1', 10) || 1);
+          const rs = Math.max(1, parseInt(cell.rowSpan || (cell.getAttribute && cell.getAttribute('rowspan')) || '1', 10) || 1);
+          for (let dr = 0; dr < rs; dr++) {
+            if (!grid[rIdx + dr]) grid[rIdx + dr] = [];
+            for (let dc = 0; dc < cs; dc++) {
+              grid[rIdx + dr][colPos + dc] = txt;
+            }
+          }
+          colPos += cs;
+        });
+      });
+      const maxCols = grid.reduce((m, row) => Math.max(m, row ? row.length : 0), 0);
+      const merged = [];
+      for (let c = 0; c < maxCols; c++) {
+        let leaf = '';
+        for (let r = grid.length - 1; r >= 0; r--) {
+          if (grid[r] && grid[r][c]) { leaf = grid[r][c]; break; }
+        }
+        merged.push(leaf || ('col_' + c));
+      }
+      if (merged.some(h => !/^col_\\d+$/.test(h))) headers = merged;
+    } else {
+      const rawTheadCells = Array.from(tbl.querySelectorAll('thead th, thead td')).map((c, idx) => clean(c.innerText || c.textContent) || ('col_' + idx));
+      if (rawTheadCells.some(h => !/^col_\\d+$/.test(h))) headers = rawTheadCells;
+    }
     const bodyRows = Array.from(tbl.querySelectorAll('tbody tr'));
     const allRows = bodyRows.length
       ? bodyRows
@@ -2568,28 +2781,51 @@ SNAPSHOT_EXTRACTOR_JS = """(() => {
     if (!headers.length && allRows.length) {
       const firstTds = Array.from(allRows[0].querySelectorAll('td'));
       const firstThs = Array.from(allRows[0].querySelectorAll('th')).map((c, idx) => clean(c.innerText || c.textContent) || ('col_' + idx));
-      if (!firstTds.length && firstThs.some(h => !/^col_\d+$/.test(h))) {
+      if (!firstTds.length && firstThs.some(h => !/^col_\\d+$/.test(h))) {
         headers = firstThs;
         startIdx = 1;
       }
     }
-    const rowsObj = {};
+    const parsedRows = [];
     for (let i = startIdx; i < allRows.length; i++) {
       const tr = allRows[i];
       if (!visible(tr)) continue;
       const cells = Array.from(tr.querySelectorAll('th, td')).map(c => clean(c.innerText || c.textContent));
-      if (!cells.length || !cells[0]) continue;
-      const rKey = cells[0];
+      if (!cells.some(Boolean)) continue;
+      parsedRows.push(cells);
+    }
+    let keyCol = 0;
+    if (parsedRows.length > 0) {
+      const maxC = parsedRows.reduce((m, r) => Math.max(m, r.length), 0);
+      const isRankOnly = colIdx => parsedRows.every(r => /^#?\\d+\\.?$/.test(r[colIdx] || ''));
+      for (let c = 0; c < maxC; c++) {
+        const nonEmpty = parsedRows.filter(r => Boolean(r[c])).length;
+        if (nonEmpty === 0) continue;
+        if (isRankOnly(c) && c + 1 < maxC && parsedRows.some(r => Boolean(r[c + 1]) && !/^#?\\d+\\.?$/.test(r[c + 1]))) {
+          continue;
+        }
+        keyCol = c;
+        break;
+      }
+    }
+    const rowsObj = {};
+    const seenKeys = {};
+    parsedRows.forEach((cells, rIdx) => {
+      const baseKey = cells[keyCol] || ('row_' + (rIdx + 1));
+      seenKeys[baseKey] = (seenKeys[baseKey] || 0) + 1;
+      const rKey = seenKeys[baseKey] === 1 ? baseKey : (baseKey + ' #' + seenKeys[baseKey]);
       const cellMap = {};
-      for (let c = 1; c < cells.length; c++) {
+      for (let c = keyCol + 1; c < cells.length; c++) {
         const colName = headers[c] || ('col_' + c);
         cellMap[colName] = nums(cells[c]);
       }
       rowsObj[rKey] = cellMap;
-    }
+    });
     tables.push({
       caption_or_heading: nearestHeading(tbl) || ('Table ' + (tidx + 1)),
       headers,
+      key_col_index: keyCol,
+      row_count: parsedRows.length,
       rows: rowsObj
     });
   });
@@ -2650,10 +2886,29 @@ def cmd_snapshot_script(args: argparse.Namespace) -> int:
             "(() => {\n"
             "  const snap = " + SNAPSHOT_EXTRACTOR_JS.strip() + ";\n"
             "  let cssText = '';\n"
+            "  const skippedSheets = [];\n"
+            "  const extHrefs = [];\n"
             "  Array.from(document.styleSheets || []).forEach(sheet => {\n"
-            "    try { Array.from(sheet.cssRules || []).forEach(r => { cssText += r.cssText + '\\n'; }); } catch (_) {}\n"
+            "    if (sheet && sheet.href) extHrefs.push(String(sheet.href));\n"
+            "    try {\n"
+            "      Array.from(sheet.cssRules || []).forEach(r => { cssText += r.cssText + '\\n'; });\n"
+            "    } catch (err) {\n"
+            "      skippedSheets.push({\n"
+            "        href: String((sheet && sheet.href) || '(inline-or-imported)'),\n"
+            "        reason: String((err && (err.name || err.message)) || 'SecurityError')\n"
+            "      });\n"
+            "    }\n"
             "  });\n"
             "  snap.inlined_css = cssText;\n"
+            "  snap.external_stylesheet_hrefs = extHrefs;\n"
+            "  snap.skipped_stylesheets = skippedSheets;\n"
+            "  if (skippedSheets.length > 0) {\n"
+            "    snap.unverifiable_regions = (snap.unverifiable_regions || []).concat([{\n"
+            "      kind: 'cross_origin_stylesheet',\n"
+            "      count: skippedSheets.length,\n"
+            "      note: 'Cross-origin CSS rules could not be read via CSSOM (' + skippedSheets.map(s => s.href).join(', ') + ')'\n"
+            "    }]);\n"
+            "  }\n"
             "  snap.body_html = document.body ? document.body.innerHTML : '';\n"
             "  return snap;\n"
             "})()\n"
@@ -2692,12 +2947,39 @@ def _extract_nums(val: object) -> list[str]:
     return re.findall(r"-?\d+(?:\.\d+)?", str(val or ""))
 
 
-def _covered_by_approved_loss(label: str, approved_losses: dict[str, str]) -> str | None:
+def _unique_cores(labels: list[str]) -> set[str]:
+    counts: dict[str, int] = {}
+    for lbl in labels:
+        c = _core_label(lbl)
+        if not c:
+            continue
+        min_len = 4 if c.isascii() else 2
+        if len(c) >= min_len:
+            counts[c] = counts.get(c, 0) + 1
+    return {c for c, cnt in counts.items() if cnt == 1}
+
+
+def _label_in_loss_text(needle: str, low_loss: str) -> bool:
+    if not needle or not low_loss:
+        return False
+    if needle.isascii():
+        if len(needle) < 3:
+            return False
+        return bool(re.search(rf"(?<![a-z0-9]){re.escape(needle)}(?![a-z0-9])", low_loss))
+    return needle in low_loss
+
+
+def _covered_by_approved_loss(
+    label: str,
+    approved_losses: dict[str, str],
+    allow_core: bool = True,
+) -> str | None:
     nl = _norm_label(label)
     cl = _core_label(label)
+    core_ok = allow_core and bool(cl) and (len(cl) >= 4 if cl.isascii() else len(cl) >= 2)
     for fid, loss_text in approved_losses.items():
         low_loss = _norm_label(loss_text)
-        if (nl and nl in low_loss) or (cl and len(cl) >= 2 and cl in low_loss):
+        if _label_in_loss_text(nl, low_loss) or (core_ok and _label_in_loss_text(cl, low_loss)):
             return fid
     return None
 
@@ -2719,6 +3001,7 @@ def cmd_reconcile_prototype(args: argparse.Namespace) -> int:
     run_dir = Path(args.dir).resolve()
     if err := ensure_run_initialized(run_dir):
         return fail(err)
+    state_init = load_json(run_dir / "state.json")
     contract_path = run_dir / "prototype_contract.json"
     if not contract_path.is_file():
         return fail("prototype_contract.json not found; run prototype-brief before reconcile-prototype.")
@@ -2729,13 +3012,20 @@ def cmd_reconcile_prototype(args: argparse.Namespace) -> int:
     out_path = Path(args.out).expanduser().resolve() if args.out else (run_dir / "reconcile_report.json")
 
     if args.screenshot_pack_only:
+        if state_init.get("mode") != "screenshot-pack":
+            return fail(
+                "--screenshot-pack-only is only allowed when run mode is 'screenshot-pack'; "
+                "live runs require --before and --after snapshots."
+            )
         report = {
             "ok": True,
             "verdict": "unverifiable_screenshot_pack",
             "needs_visual_signoff": True,
+            "reconcile_report": str(out_path),
             "unapproved_dropped_sections": [],
             "approved_dropped_sections": [],
             "unapproved_dropped_columns": [],
+            "unapproved_dropped_rows": [],
             "mutated_numbers": [],
             "chrome_drift": {},
             "style_drift": {},
@@ -2762,9 +3052,12 @@ def cmd_reconcile_prototype(args: argparse.Namespace) -> int:
         return fail(f"after snapshot not found: {after_p}")
     try:
         before = load_json(before_p)
+    except Exception as exc:
+        return fail(f"failed to parse before snapshot JSON ({before_p}): {exc}")
+    try:
         after = load_json(after_p)
     except Exception as exc:
-        return fail(f"failed to parse snapshot JSON: {exc}")
+        return fail(f"failed to parse after snapshot JSON ({after_p}): {exc}")
     if not isinstance(before, dict) or not isinstance(after, dict):
         return fail("before and after snapshots must be JSON objects.")
 
@@ -2772,44 +3065,61 @@ def cmd_reconcile_prototype(args: argparse.Namespace) -> int:
     clarified_topics: list[str] = list(contract.get("clarified_fact_topics") or [])
 
     # 1. Section co-visibility check
-    after_sec_norms = [_norm_label(s.get("heading", "")) for s in (after.get("sections") or []) if isinstance(s, dict)]
-    after_sec_cores = [_core_label(s.get("heading", "")) for s in (after.get("sections") or []) if isinstance(s, dict)]
+    before_sec_headings = [
+        str(s.get("heading", "")).strip()
+        for s in (before.get("sections") or [])
+        if isinstance(s, dict) and str(s.get("heading", "")).strip()
+    ]
+    after_sec_headings = [
+        str(s.get("heading", "")).strip()
+        for s in (after.get("sections") or [])
+        if isinstance(s, dict) and str(s.get("heading", "")).strip()
+    ]
+    unique_b_sec_cores = _unique_cores(before_sec_headings)
+    unique_a_sec_cores = _unique_cores(after_sec_headings)
+    after_sec_norms = [_norm_label(h) for h in after_sec_headings]
+    after_sec_cores = [_core_label(h) for h in after_sec_headings]
 
     unapproved_dropped_sections: list[str] = []
     approved_dropped_sections: list[dict[str, str]] = []
-    for sec in before.get("sections") or []:
-        if not isinstance(sec, dict):
-            continue
-        h = str(sec.get("heading", "")).strip()
-        if not h:
-            continue
+    for h in before_sec_headings:
         nh = _norm_label(h)
         ch = _core_label(h)
+        allow_sec_core = ch in unique_b_sec_cores
         matched = any(
-            nh == anh or (ch and len(ch) >= 2 and (ch == ach or ch in anh))
+            nh == anh
+            or (
+                allow_sec_core
+                and ((ach in unique_a_sec_cores and ch == ach) or _label_in_loss_text(ch, anh))
+            )
             for anh, ach in zip(after_sec_norms, after_sec_cores)
         )
         if not matched:
-            owner_fid = _covered_by_approved_loss(h, approved_losses)
+            owner_fid = _covered_by_approved_loss(h, approved_losses, allow_core=allow_sec_core)
             if owner_fid:
                 approved_dropped_sections.append({"heading": h, "approved_by": owner_fid})
             else:
                 unapproved_dropped_sections.append(h)
 
-    # 2. Table columns & cell numbers check
+    # 2. Table columns, rows & cell numbers check
+    before_tables = [t for t in (before.get("tables") or []) if isinstance(t, dict)]
     after_tables = [t for t in (after.get("tables") or []) if isinstance(t, dict)]
+    unique_b_tbl_cores = _unique_cores([str(t.get("caption_or_heading", "Table")).strip() or "Table" for t in before_tables])
+    unique_a_tbl_cores = _unique_cores([str(t.get("caption_or_heading", "")).strip() for t in after_tables])
     used_after_idx: set[int] = set()
     unapproved_dropped_columns: list[dict[str, str]] = []
+    unapproved_dropped_rows: list[dict[str, str]] = []
     mutated_numbers: list[dict[str, object]] = []
 
-    for bt in before.get("tables") or []:
-        if not isinstance(bt, dict):
-            continue
+    for bt in before_tables:
         b_name = str(bt.get("caption_or_heading", "Table")).strip() or "Table"
         bn = _norm_label(b_name)
         bc = _core_label(b_name)
+        allow_tbl_core = bc in unique_b_tbl_cores
         b_rows = bt.get("rows") if isinstance(bt.get("rows"), dict) else {}
-        b_row_cores = {_core_label(k): k for k in b_rows.keys() if _core_label(k)}
+        b_row_count = int(bt.get("row_count", len(b_rows)) or 0)
+        raw_b_headers = [str(x).strip() for x in (bt.get("headers") or [])]
+        b_row_norms = {_norm_label(k) for k in b_rows.keys() if _norm_label(k)}
 
         match_idx: int | None = None
         for idx, at in enumerate(after_tables):
@@ -2818,57 +3128,99 @@ def cmd_reconcile_prototype(args: argparse.Namespace) -> int:
             a_name = str(at.get("caption_or_heading", "")).strip()
             an = _norm_label(a_name)
             ac = _core_label(a_name)
-            if (bn and an and (bn == an or bn in an or an in bn)) or (bc and len(bc) >= 3 and bc == ac):
+            if (bn and an and (bn == an or bn in an or an in bn)) or (
+                allow_tbl_core and ac in unique_a_tbl_cores and bc == ac
+            ):
                 match_idx = idx
                 break
             a_rows = at.get("rows") if isinstance(at.get("rows"), dict) else {}
-            a_row_cores = {_core_label(k) for k in a_rows.keys() if _core_label(k)}
-            if b_row_cores and len(set(b_row_cores.keys()) & a_row_cores) >= max(1, len(b_row_cores) // 2):
+            a_row_norms = {_norm_label(k) for k in a_rows.keys() if _norm_label(k)}
+            if b_row_norms and len(b_row_norms & a_row_norms) >= max(1, len(b_row_norms) // 2):
                 match_idx = idx
                 break
 
         if match_idx is None:
-            if b_rows:
-                if not _covered_by_approved_loss(b_name, approved_losses):
+            if b_rows or b_row_count > 0 or any(raw_b_headers):
+                if not _covered_by_approved_loss(b_name, approved_losses, allow_core=allow_tbl_core):
                     if b_name not in unapproved_dropped_sections:
                         unapproved_dropped_sections.append(f"[Table] {b_name}")
             continue
 
         used_after_idx.add(match_idx)
         at = after_tables[match_idx]
-        raw_b_headers = [str(x).strip() for x in (bt.get("headers") or [])]
-        a_headers = [str(x).strip() for x in (at.get("headers") or []) if str(x).strip() and not re.fullmatch(r"col_\d+", str(x).strip())]
-        a_header_map: dict[str, str] = {}
-        for ah in a_headers:
-            a_header_map[_norm_label(ah)] = ah
-            a_header_map.setdefault(_core_label(ah), ah)
+        a_rows = at.get("rows") if isinstance(at.get("rows"), dict) else {}
+
+        b_key_col = int(bt.get("key_col_index", 0) or 0)
+        if raw_b_headers:
+            data_b_headers = [
+                bh for cidx, bh in enumerate(raw_b_headers) if cidx != b_key_col and bh
+            ]
+        else:
+            seen_b_cols: list[str] = []
+            for rcells in b_rows.values():
+                if isinstance(rcells, dict):
+                    for ck in rcells.keys():
+                        cks = str(ck).strip()
+                        if cks and cks not in seen_b_cols:
+                            seen_b_cols.append(cks)
+            data_b_headers = seen_b_cols
+
+        raw_a_headers = [str(x).strip() for x in (at.get("headers") or []) if str(x).strip()]
+        if not raw_a_headers:
+            for rcells in a_rows.values():
+                if isinstance(rcells, dict):
+                    for ck in rcells.keys():
+                        cks = str(ck).strip()
+                        if cks and cks not in raw_a_headers:
+                            raw_a_headers.append(cks)
+
+        unique_b_col_cores = _unique_cores(data_b_headers)
+        unique_a_col_cores = _unique_cores(raw_a_headers)
+        a_header_norm_map: dict[str, str] = {_norm_label(ah): ah for ah in raw_a_headers}
+        a_header_core_map: dict[str, str] = {
+            _core_label(ah): ah for ah in raw_a_headers if _core_label(ah) in unique_a_col_cores
+        }
 
         matched_cols: list[tuple[str, str]] = []
-        data_b_headers = raw_b_headers[1:] if len(raw_b_headers) > 1 else raw_b_headers
         for bh in data_b_headers:
-            if not bh or re.fullmatch(r"col_\d+", bh):
-                continue
             nbh = _norm_label(bh)
             cbh = _core_label(bh)
-            ah_match = a_header_map.get(nbh) or (a_header_map.get(cbh) if len(cbh) >= 2 else None)
+            allow_col_core = cbh in unique_b_col_cores
+            ah_match = a_header_norm_map.get(nbh) or (a_header_core_map.get(cbh) if allow_col_core else None)
             if ah_match is None:
-                if not _covered_by_approved_loss(bh, approved_losses) and not _covered_by_approved_loss(b_name, approved_losses):
+                if not _covered_by_approved_loss(bh, approved_losses, allow_core=allow_col_core) and not _covered_by_approved_loss(
+                    b_name, approved_losses, allow_core=allow_tbl_core
+                ):
                     unapproved_dropped_columns.append({"table": b_name, "column": bh})
             else:
                 matched_cols.append((bh, ah_match))
 
-        a_rows = at.get("rows") if isinstance(at.get("rows"), dict) else {}
-        a_row_lookup: dict[str, tuple[str, dict]] = {}
-        for ark, aval in a_rows.items():
-            if isinstance(aval, dict):
-                a_row_lookup[_norm_label(ark)] = (ark, aval)
-                a_row_lookup.setdefault(_core_label(ark), (ark, aval))
+        b_row_keys = [str(k) for k in b_rows.keys()]
+        a_row_keys = [str(k) for k in a_rows.keys() if isinstance(a_rows.get(k), dict)]
+        unique_b_row_cores = _unique_cores(b_row_keys)
+        unique_a_row_cores = _unique_cores(a_row_keys)
+        a_row_norm_lookup: dict[str, tuple[str, dict]] = {
+            _norm_label(ark): (ark, a_rows[ark]) for ark in a_row_keys
+        }
+        a_row_core_lookup: dict[str, tuple[str, dict]] = {
+            _core_label(ark): (ark, a_rows[ark])
+            for ark in a_row_keys
+            if _core_label(ark) in unique_a_row_cores
+        }
 
         for brk, bcells in b_rows.items():
             if not isinstance(bcells, dict):
                 continue
-            a_hit = a_row_lookup.get(_norm_label(brk)) or a_row_lookup.get(_core_label(brk))
+            crk = _core_label(brk)
+            allow_row_core = crk in unique_b_row_cores
+            a_hit = a_row_norm_lookup.get(_norm_label(brk)) or (
+                a_row_core_lookup.get(crk) if allow_row_core else None
+            )
             if a_hit is None:
+                if not _covered_by_approved_loss(brk, approved_losses, allow_core=allow_row_core) and not _covered_by_approved_loss(
+                    b_name, approved_losses, allow_core=allow_tbl_core
+                ):
+                    unapproved_dropped_rows.append({"table": b_name, "row": str(brk)})
                 continue
             _, acells = a_hit
             for bh, ah in matched_cols:
@@ -2876,12 +3228,12 @@ def cmd_reconcile_prototype(args: argparse.Namespace) -> int:
                     continue
                 b_nums = _extract_nums(bcells[bh])
                 a_nums = _extract_nums(acells[ah])
-                if b_nums and b_nums != a_nums:
-                    if not _topic_clarified([b_name, brk, bh], clarified_topics):
+                if (b_nums or a_nums) and b_nums != a_nums:
+                    if not _topic_clarified([b_name, str(brk), bh], clarified_topics):
                         mutated_numbers.append(
                             {
                                 "table": b_name,
-                                "row": brk,
+                                "row": str(brk),
                                 "column": bh,
                                 "before": b_nums,
                                 "after": a_nums,
@@ -2923,7 +3275,12 @@ def cmd_reconcile_prototype(args: argparse.Namespace) -> int:
             if sig not in seen_unver:
                 seen_unver.add(sig)
                 unverifiable.append(reg)
-    hard_blocked = bool(unapproved_dropped_sections or unapproved_dropped_columns or mutated_numbers)
+    hard_blocked = bool(
+        unapproved_dropped_sections
+        or unapproved_dropped_columns
+        or unapproved_dropped_rows
+        or mutated_numbers
+    )
     needs_signoff = bool(hard_blocked or chrome_drift or style_drift or unverifiable)
 
     report = {
@@ -2934,6 +3291,7 @@ def cmd_reconcile_prototype(args: argparse.Namespace) -> int:
         "unapproved_dropped_sections": unapproved_dropped_sections,
         "approved_dropped_sections": approved_dropped_sections,
         "unapproved_dropped_columns": unapproved_dropped_columns,
+        "unapproved_dropped_rows": unapproved_dropped_rows,
         "mutated_numbers": mutated_numbers,
         "chrome_drift": chrome_drift,
         "style_drift": style_drift,
