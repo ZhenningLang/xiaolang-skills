@@ -2,7 +2,7 @@
 """Deterministic UI copy-restraint scanner, linter, ledger, and guardrail CLI.
 
 Standard library only (Python 3.9+). Supports:
-  - `scan`        — inventory explanatory UI copy bloat across frontend code & i18n JSON/TS
+  - `scan`        — inventory explanatory UI copy bloat across frontend code & i18n JSON/JS/TS
   - `lint`        — CI-ready deterministic gate (exit 0 clean, exit 1 violations, exit 2 usage/config)
   - `init` / `mark` / `status` / `check` — outside-repo zero-skip cleanup ledger
   - `init-config` — scaffold project `.ui-copy-restraint.json`
@@ -12,6 +12,7 @@ Standard library only (Python 3.9+). Supports:
 from __future__ import annotations
 
 import argparse
+from bisect import bisect_right
 from datetime import datetime, timezone
 import fnmatch
 import json
@@ -24,6 +25,7 @@ from typing import Any
 
 SOURCE_EXTS = {".tsx", ".jsx", ".ts", ".js", ".mjs", ".cjs", ".html", ".htm", ".vue", ".json"}
 TEMPLATE_EXTS = {".tsx", ".jsx", ".html", ".htm", ".vue"}
+JSX_EXTS = {".tsx", ".jsx"}
 CODE_EXTS = {".tsx", ".jsx", ".ts", ".js", ".mjs", ".cjs", ".vue"}
 IGNORED_DIRS = {
     "node_modules",
@@ -51,6 +53,19 @@ IGNORED_JSON_NAMES = {
 CONFIG_FILENAME = ".ui-copy-restraint.json"
 VALID_STATUSES = {"pending", "done", "exempt"}
 MAX_SCAN_BYTES = 2 * 1024 * 1024  # 2 MiB guard against accidentally committed minified bundles
+MAX_JSON_DEPTH = 64
+
+KNOWN_CONFIG_KEYS = {
+    "max_cjk_chars",
+    "max_latin_chars",
+    "exclude",
+    "exempt_key_patterns",
+    "allowlist_keys",
+    "allowlist_files",
+    "extra_narration_patterns",
+    "extra_chrome_patterns",
+    "extra_microcopy_patterns",
+}
 
 TEST_FILE_RE = re.compile(r"\.(test|spec)\.[cm]?[jt]sx?$|^test_.*\.py$", re.IGNORECASE)
 TSCONFIG_RE = re.compile(r"^tsconfig\..*\.json$", re.IGNORECASE)
@@ -81,13 +96,14 @@ DEFAULT_EDITORIAL_EXCLUDES = [
 ]
 
 DEFAULT_EXEMPT_KEY_PATTERNS = [
-    r"(?:^|\.)(reports?|articles?|blog|posts?|legal|privacy|terms|methodology|faq)(?:\.|$)",
-    r"(?:^|\.)(tooltip|popover|hovercard|help|disclosure)(?:\.|$)",
+    r"(?:^|\.)(reports?|articles?|blog|posts?|legal|privacy|terms|methodology|faq)(?:\.|\[|$)",
+    r"(?:^|\.)(tooltip|popover|hovercard|help|disclosure)(?:\.|\[|$)",
 ]
 
-SKIP_JSON_KEYS = {
-    "_meta",
-    "$schema",
+# Metadata containers whose entire subtrees are skipped in JSON
+SKIP_CONTAINER_KEYS = {"_meta", "$schema"}
+# Scalar-only technical keys skipped when their value is a primitive string (nested subtrees still scanned)
+SKIP_SCALAR_KEYS = {
     "schema",
     "version",
     "locale",
@@ -103,15 +119,38 @@ SKIP_JSON_KEYS = {
     "color",
     "className",
     "class",
+    "type",
+    "method",
+    "variant",
+    "size",
+    "display",
+    "position",
+    "role",
+    "name",
+    "key",
+    "format",
+    "encoding",
+    "contentType",
 }
 
 EXPLANATION_SLOT_RE = re.compile(
+    r"(?:(?:^|[._-])(?:subtitle|subhead|desc|description|caption|note|footnote|hint|helper|helpertext|"
+    r"disclaimer|summary|eyebrow|kicker|intro|lead|blurb|tagline)(?:$|[._-])|"
+    r"(?<=[a-z])(?:Subtitle|Subhead|Desc|Description|Caption|Note|Footnote|Hint|Helper|HelperText|"
+    r"Disclaimer|Summary|Eyebrow|Kicker|Intro|Lead|Blurb|Tagline)(?:$|[._-]|[A-Z]))"
+)
+EXPLANATION_SLOT_CI_RE = re.compile(
     r"(?:^|[._-])(subtitle|subhead|desc|description|caption|note|footnote|hint|helper|helpertext|"
     r"disclaimer|summary|eyebrow|kicker|intro|lead|blurb|tagline)(?:$|[._-])",
     re.IGNORECASE,
 )
 
+
+def _is_explanation_slot(name: str) -> bool:
+    return bool(EXPLANATION_SLOT_CI_RE.search(name) or EXPLANATION_SLOT_RE.search(name))
+
 INLINE_IGNORE_RE = re.compile(r"ui-copy-restraint-ignore\s*:\s*([^\r\n]*)")
+COMMENT_OPEN_BEFORE_IGNORE_RE = re.compile(r"(?://|/\*|\{\s*/\*|<!--)\s*$")
 
 UI_NARRATION_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
     (
@@ -207,7 +246,7 @@ MICROCOPY_FRICTION_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
     ),
     (
         "zh-wordy-button",
-        re.compile(r"(?:回到[^，。；\n]{1,12}(?:首页|总览|总览页|列表|基准)|点击这里|试一试)"),
+        re.compile(r"(?:回到[^，。；\n]{0,12}(?:首页|总览页|总览|列表|基准)|点击这里|试一试)"),
         "Keep only the core action verb (e.g. '返回').",
     ),
     (
@@ -222,7 +261,9 @@ MICROCOPY_FRICTION_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
     ),
 ]
 
-FORMULA_CHAIN_RE = re.compile(r"\d+%[^.\n]{1,40}\+\s*\d+%")
+# Matches weighted composite formulas like `50% Search + 50% Data` or `50% 检索（...）+ 50% 分类`,
+# requiring a word/CJK label between the first `%` and `+` so KPI delta badges (`85% (+5%)`, `92% · +3%`) never false-positive.
+FORMULA_CHAIN_RE = re.compile(r"\d+%\s*[A-Za-z\u3400-\u9fff][^\n.]{0,44}\+\s*\d+%")
 CJK_RE = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
 TRAILING_DOT_SKIP_RE = re.compile(r"(?:\.\.\.|…|\b(?:e\.g|i\.e|etc|vs|v\d+(?:\.\d+)?)\.$)", re.IGNORECASE)
 SENTENCE_BREAK_RE = re.compile(r"(?:[。！？；]|(?:\.\s+|;\s+))")
@@ -246,23 +287,20 @@ FOOTNOTE_CLASS_RE = re.compile(
     r"\b(?:footnote|card-?note|chart-?note|data-?note|methodology-?note|disclaimer|caveat)\b",
     re.IGNORECASE,
 )
-DISCLOSURE_OPEN_RE = re.compile(
-    r"<(?P<tag>Popover|Tooltip|HoverCard|details|article)\b(?P<attrs>[^>]*)>"
-    r"|<(?P<divtag>div|section|aside|span)\b(?P<divattrs>[^>]*(?:role\s*=\s*[\"']tooltip[\"']|(?:help|info)-?popover|tooltip-?content)[^>]*)>",
+DISCLOSURE_COMPONENT_TAGS = {"Popover", "Tooltip", "HoverCard"}
+DISCLOSURE_HTML_TAGS = {"details", "article"}
+DISCLOSURE_ATTR_HINT_RE = re.compile(
+    r"""role\s*=\s*["']tooltip["']|\b(?:help|info)-?popover\b|\btooltip-?content\b""",
     re.IGNORECASE,
 )
+RAW_SKIP_TAGS = {"script", "style"}
 COPY_ATTR_RE = re.compile(
     r"""\b(subtitle|description|caption|helperText|footnote|placeholder|aria-label|label|hint|note|eyebrow|kicker)\s*=\s*(?:"([^"\n]+)"|'([^'\n]+)')""",
     re.IGNORECASE,
 )
-TAG_TEXT_RE = re.compile(
-    r"<(?P<tag>[A-Za-z][A-Za-z0-9_-]*)(?P<attrs>[^>]*)>(?P<text>[^<>]+)</(?P=tag)>",
-    re.DOTALL,
-)
 CLASS_ATTR_RE = re.compile(r"""\bclass(?:Name)?\s*=\s*(?:"([^"]*)"|'([^']*)')""", re.IGNORECASE)
-JS_PROP_RE = re.compile(
-    r"""(?:["']([A-Za-z0-9_.-]+)["']|\b(subtitle|subhead|description|desc|caption|note|footnote|hint|helper|helperText|disclaimer|summary|eyebrow|kicker|label|emptyText|backLabel)\b)\s*:\s*(?:"([^"\n\\]*(?:\\.[^"\n\\]*)*)"|'([^'\n\\]*(?:\\.[^'\n\\]*)*)')"""
-)
+TAG_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_.:-]*")
+TECHNICAL_VALUE_RE = re.compile(r"^(?:#[0-9a-fA-F]{3,8}|[0-9]+(?:\.[0-9]+)?(?:px|rem|em|vh|vw|ms|s)?|[a-z0-9_:/.-]+)$")
 
 ALL_BUCKETS = (
     "ui_narration",
@@ -280,7 +318,7 @@ def _utc_now() -> str:
 
 
 def _normalize_rel_path(raw: str) -> str:
-    rel = raw.replace("\\", "/")
+    rel = raw.replace("\\", "/").strip()
     while rel.startswith("./"):
         rel = rel[2:]
     return rel.lstrip("/")
@@ -294,6 +332,14 @@ def _is_inside_git_repo(path: Path) -> bool:
     return False
 
 
+def _newline_offsets(text: str) -> list[int]:
+    return [idx for idx, ch in enumerate(text) if ch == "\n"]
+
+
+def _offset_to_line(nl_offsets: list[int], offset: int) -> int:
+    return bisect_right(nl_offsets, offset - 1) + 1
+
+
 def _compile_extra_patterns(items: Any, field_name: str) -> list[tuple[str, re.Pattern[str], str]]:
     if items is None:
         return []
@@ -303,10 +349,13 @@ def _compile_extra_patterns(items: Any, field_name: str) -> list[tuple[str, re.P
     for idx, entry in enumerate(items):
         if not isinstance(entry, dict) or not isinstance(entry.get("pattern"), str):
             raise ValueError(f"config field `{field_name}[{idx}]` must be an object with string `pattern`")
+        raw_pat = entry["pattern"]
+        if not raw_pat.strip():
+            raise ValueError(f"config field `{field_name}[{idx}]` has an empty `pattern`")
         rule_id = str(entry.get("id") or f"{field_name}-{idx + 1}")
         hint = str(entry.get("hint") or "Remove or shorten UI copy matching project custom rule.")
         try:
-            pat = re.compile(entry["pattern"], re.IGNORECASE)
+            pat = re.compile(raw_pat, re.IGNORECASE)
         except re.error as exc:
             raise ValueError(f"invalid regex in `{field_name}[{idx}]` ({rule_id}): {exc}") from exc
         compiled.append((rule_id, pat, hint))
@@ -342,10 +391,14 @@ def _load_config(src_root: Path, config_path: Path | None) -> dict[str, Any]:
 
     try:
         raw = json.loads(resolved.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
         raise ValueError(f"failed to read config {resolved}: {exc}") from exc
     if not isinstance(raw, dict):
         raise ValueError(f"config {resolved} must be a JSON object")
+
+    unknown_keys = sorted(set(raw.keys()) - KNOWN_CONFIG_KEYS)
+    if unknown_keys:
+        raise ValueError(f"unknown config key(s) in {resolved}: {', '.join(unknown_keys)}")
 
     for int_field in ("max_cjk_chars", "max_latin_chars"):
         if int_field in raw:
@@ -370,8 +423,9 @@ def _load_config(src_root: Path, config_path: Path | None) -> dict[str, Any]:
     for pat_field in ("extra_narration_patterns", "extra_chrome_patterns", "extra_microcopy_patterns"):
         cfg[pat_field] = _compile_extra_patterns(raw.get(pat_field), pat_field)
 
-    # Validate exempt_key_patterns regexes upfront
     for pat in cfg["exempt_key_patterns"]:
+        if not pat.strip():
+            raise ValueError("config `exempt_key_patterns` cannot contain empty patterns")
         try:
             re.compile(pat, re.IGNORECASE)
         except re.error as exc:
@@ -381,23 +435,53 @@ def _load_config(src_root: Path, config_path: Path | None) -> dict[str, Any]:
 
 
 def _extract_inline_ignored_lines(raw_text: str) -> set[int]:
-    """Return 1-based line numbers exempted by `ui-copy-restraint-ignore: <non-empty reason>`."""
+    """Return 1-based line numbers exempted by `ui-copy-restraint-ignore: <non-empty reason>`.
+
+    Standalone comment lines exempt that line and the immediately following line (`idx + 1`).
+    Same-line trailing comments exempt ONLY that line (`idx`), never spilling onto the next line.
+    """
     ignored: set[int] = set()
     for idx, line in enumerate(raw_text.splitlines(), start=1):
         m = INLINE_IGNORE_RE.search(line)
         if not m:
             continue
-        reason = m.group(1)
-        # Strip closing comment delimiters so empty `{/* ui-copy-restraint-ignore: */}` is rejected
-        reason = re.sub(r"(?:\*/\s*\}|\*/|-->)\s*$", "", reason).strip()
-        if reason:
-            ignored.add(idx)
+        reason = re.sub(r"(?:\*/\s*\}|\*/|-->)\s*$", "", m.group(1)).strip()
+        if not reason:
+            continue
+        prefix = line[: m.start()]
+        before_comment = COMMENT_OPEN_BEFORE_IGNORE_RE.sub("", prefix).strip()
+        ignored.add(idx)
+        if not before_comment:
             ignored.add(idx + 1)
     return ignored
 
 
-def _strip_comments_preserve_lines(text: str, is_markup: bool = False) -> str:
-    """Linear-time comment stripper that preserves newlines and string literals."""
+def _strip_html_comments_preserve_lines(text: str) -> str:
+    """Linear-time HTML `<!-- ... -->` comment stripper preserving newlines."""
+    out: list[str] = []
+    n = len(text)
+    i = 0
+    while i < n:
+        pos = text.find("<!--", i)
+        if pos == -1:
+            out.append(text[i:])
+            break
+        out.append(text[i:pos])
+        end = text.find("-->", pos + 4)
+        if end == -1:
+            out.append(re.sub(r"[^\n]", " ", text[pos:]))
+            break
+        out.append(re.sub(r"[^\n]", " ", text[pos : end + 3]))
+        i = end + 3
+    return "".join(out)
+
+
+def _strip_js_comments_preserve_lines(text: str) -> str:
+    """Linear-time JS/TS comment stripper preserving newlines and string literals.
+
+    Single- and double-quoted JS strings cannot span unescaped newlines, so quote state
+    resets cleanly on unescaped newlines (protecting against stray apostrophes).
+    """
     out: list[str] = []
     n = len(text)
     i = 0
@@ -413,16 +497,9 @@ def _strip_comments_preserve_lines(text: str, is_markup: bool = False) -> str:
                 continue
             if ch == in_quote:
                 in_quote = None
+            elif ch == "\n" and in_quote in ("'", '"'):
+                in_quote = None
             i += 1
-            continue
-
-        if is_markup and text.startswith("<!--", i):
-            end = text.find("-->", i + 4)
-            if end == -1:
-                out.append(re.sub(r"[^\n]", " ", text[i:]))
-                break
-            out.append(re.sub(r"[^\n]", " ", text[i : end + 3]))
-            i = end + 3
             continue
 
         if text.startswith("/*", i):
@@ -453,48 +530,510 @@ def _strip_comments_preserve_lines(text: str, is_markup: bool = False) -> str:
     return "".join(out)
 
 
-def _mask_disclosure_regions(text: str) -> str:
-    """Mask disclosure/editorial regions (Popover, Tooltip, HoverCard, details, article, role=tooltip) preserving newlines."""
-    chars = list(text)
+def _strip_jsx_comments_preserve_lines(text: str) -> str:
+    """Linear-time JSX/TSX comment stripper safe against apostrophes inside JSX text.
+
+    Tracks `{...}` expression depth vs JSX text so English contractions (`Don't`, `User's`)
+    inside `>text<` never enter JS string mode, while `{/* ... */}`, `/* ... */`, and `// ...`
+    in code regions are stripped cleanly without flipping quote parity.
+    """
+    out: list[str] = []
     n = len(text)
+    i = 0
+    in_quote: str | None = None
+    in_tag = False
+    tag_brace_depth = 0
+    in_jsx_text = False
+    jsx_expr_depth = 0
+
+    while i < n:
+        ch = text[i]
+
+        if in_quote is not None:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if ch == in_quote:
+                in_quote = None
+            elif ch == "\n" and in_quote in ("'", '"'):
+                in_quote = None
+            i += 1
+            continue
+
+        if in_jsx_text and jsx_expr_depth == 0:
+            if ch == "{":
+                jsx_expr_depth = 1
+                out.append(ch)
+                i += 1
+                continue
+            if ch == "<":
+                in_jsx_text = False
+                in_tag = True
+                tag_brace_depth = 0
+                out.append(ch)
+                i += 1
+                continue
+            out.append(ch)
+            i += 1
+            continue
+
+        # Code, tag-attribute, or JSX `{...}` expression context
+        if text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            if end == -1:
+                out.append(re.sub(r"[^\n]", " ", text[i:]))
+                break
+            out.append(re.sub(r"[^\n]", " ", text[i : end + 2]))
+            i = end + 2
+            continue
+
+        if text.startswith("//", i):
+            prev = text[i - 1] if i > 0 else ""
+            if prev != ":":
+                end = text.find("\n", i + 2)
+                if end == -1:
+                    out.append(" " * (n - i))
+                    break
+                out.append(" " * (end - i))
+                i = end
+                continue
+
+        if ch in ('"', "'", "`"):
+            in_quote = ch
+            out.append(ch)
+            i += 1
+            continue
+
+        if in_tag:
+            if ch == "{":
+                tag_brace_depth += 1
+            elif ch == "}" and tag_brace_depth > 0:
+                tag_brace_depth -= 1
+            elif ch == ">" and tag_brace_depth == 0:
+                prev_non_ws = text[i - 1] if i > 0 else ""
+                in_tag = False
+                if prev_non_ws != "/":
+                    in_jsx_text = True
+            out.append(ch)
+            i += 1
+            continue
+
+        if jsx_expr_depth > 0:
+            if ch == "{":
+                jsx_expr_depth += 1
+            elif ch == "}":
+                jsx_expr_depth -= 1
+            out.append(ch)
+            i += 1
+            continue
+
+        if ch == "<":
+            # Detect likely JSX opening/closing tag (not comparison or TS generic attached to ident)
+            prev = text[i - 1] if i > 0 else " "
+            nxt = text[i + 1] if i + 1 < n else ""
+            if not (prev.isalnum() or prev in ("_", "$")) and (nxt.isalpha() or nxt in ("/", ">")):
+                in_tag = True
+                tag_brace_depth = 0
+
+        out.append(ch)
+        i += 1
+
+    return "".join(out)
+
+
+def _find_tag_end(text: str, start: int, is_jsx: bool) -> int:
+    """Linear-time tag header end finder starting at `<`.
+
+    Respects quoted attributes and (in JSX) `{...}` expression braces so `onClick={() => f()}`
+    and `trigger={<HelpIcon />}` never truncate the opening tag. Returns index of `>` or -1.
+    """
+    n = len(text)
+    i = start + 1
+    in_quote: str | None = None
+    brace_depth = 0
+
+    while i < n:
+        ch = text[i]
+        if in_quote is not None:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == in_quote:
+                in_quote = None
+            elif ch == "\n" and in_quote in ("'", '"'):
+                in_quote = None
+            i += 1
+            continue
+
+        if ch in ('"', "'", "`"):
+            in_quote = ch
+            i += 1
+            continue
+
+        if is_jsx:
+            if ch == "{":
+                brace_depth += 1
+                i += 1
+                continue
+            if ch == "}" and brace_depth > 0:
+                brace_depth -= 1
+                i += 1
+                continue
+
+        if brace_depth == 0:
+            if ch == ">":
+                return i
+            if ch == "<":
+                # Unclosed `<` before another tag — abort cleanly without quadratic scanning
+                return -1
+        i += 1
+
+    return -1
+
+
+def _is_disclosure_open(tag: str, attrs: str, prev_char: str) -> bool:
+    """Check whether `<tag attrs>` opens a disclosure/editorial region (never TS generics)."""
+    if prev_char.isalnum() or prev_char in ("_", "$"):
+        return False
+    if tag in DISCLOSURE_COMPONENT_TAGS or tag in DISCLOSURE_HTML_TAGS:
+        return True
+    if tag.lower() in {"div", "section", "aside", "span"} and DISCLOSURE_ATTR_HINT_RE.search(attrs):
+        return True
+    return False
+
+
+def _scan_markup_tokens(text: str, is_jsx: bool) -> list[dict[str, Any]]:
+    """Strict O(N) single-pass markup scanner returning elements outside disclosure & raw blocks.
+
+    - Skips `<script>...</script>` and `<style>...</style>` bodies completely.
+    - Masks matched disclosure/editorial containers (`<Popover>`, `<Tooltip>`, `<HoverCard>`,
+      `<details>`, `<article>`, `role="tooltip"`, `help-popover`) ONLY when properly closed
+      (never blanking to EOF on malformed/unclosed input or TS generics).
+    - Emits element dicts `{tag, attrs, text, start, end}` for non-disclosure elements.
+    """
+    n = len(text)
+    i = 0
+    tokens: list[dict[str, Any]] = []
+
+    while i < n:
+        pos = text.find("<", i)
+        if pos == -1:
+            break
+        if pos + 1 >= n:
+            break
+
+        nxt = text[pos + 1]
+        if nxt == "/":
+            end_close = text.find(">", pos + 2)
+            i = (end_close + 1) if end_close != -1 else n
+            continue
+        if not nxt.isalpha():
+            i = pos + 1
+            continue
+
+        m_name = TAG_NAME_RE.match(text, pos + 1)
+        if not m_name:
+            i = pos + 1
+            continue
+        tag = m_name.group(0)
+        tag_end = _find_tag_end(text, pos, is_jsx=is_jsx)
+        if tag_end == -1:
+            i = pos + 1
+            continue
+
+        raw_attrs = text[m_name.end() : tag_end]
+        is_self_closing = raw_attrs.rstrip().endswith("/")
+        attrs = raw_attrs.rstrip()[:-1] if is_self_closing else raw_attrs
+        prev_char = text[pos - 1] if pos > 0 else " "
+
+        tokens.append(
+            {
+                "kind": "open",
+                "tag": tag,
+                "attrs": attrs,
+                "self_closing": is_self_closing,
+                "disclosure": _is_disclosure_open(tag, attrs, prev_char),
+                "start": pos,
+                "end": tag_end + 1,
+            }
+        )
+
+        # Skip raw <script> / <style> content directly to matching closing tag
+        if not is_self_closing and tag.lower() in RAW_SKIP_TAGS:
+            close_pat = re.compile(rf"</{re.escape(tag)}\s*>", re.IGNORECASE)
+            cm = close_pat.search(text, tag_end + 1)
+            if cm:
+                i = cm.end()
+            else:
+                i = tag_end + 1
+            continue
+
+        i = tag_end + 1
+
+    # Also collect closing tags in O(N) so we can match balanced disclosure spans and direct element text
+    all_events: list[dict[str, Any]] = list(tokens)
+    close_re = re.compile(r"</([A-Za-z][A-Za-z0-9_.:-]*)\s*>")
+    for cm in close_re.finditer(text):
+        all_events.append(
+            {
+                "kind": "close",
+                "tag": cm.group(1),
+                "start": cm.start(),
+                "end": cm.end(),
+            }
+        )
+    all_events.sort(key=lambda e: (e["start"], 0 if e["kind"] == "open" else 1))
+
+    # Filter out events inside <script>/<style> spans cleanly
+    raw_spans: list[tuple[int, int]] = []
+    idx = 0
+    while idx < len(all_events):
+        ev = all_events[idx]
+        if ev["kind"] == "open" and not ev["self_closing"] and ev["tag"].lower() in RAW_SKIP_TAGS:
+            target = ev["tag"].lower()
+            for j in range(idx + 1, len(all_events)):
+                if all_events[j]["kind"] == "close" and all_events[j]["tag"].lower() == target:
+                    raw_spans.append((ev["start"], all_events[j]["end"]))
+                    idx = j
+                    break
+        idx += 1
+
+    def _in_spans(offset: int, spans: list[tuple[int, int]]) -> bool:
+        for s, e in spans:
+            if s <= offset < e:
+                return True
+        return False
+
+    filtered = [ev for ev in all_events if not _in_spans(ev["start"], raw_spans)]
+
+    # Identify matched disclosure spans (unclosed disclosure tags do NOT blank to EOF)
+    disclosure_spans: list[tuple[int, int]] = []
+    stack: list[dict[str, Any]] = []
+    for ev in filtered:
+        if ev["kind"] == "open" and not ev["self_closing"]:
+            stack.append(ev)
+        elif ev["kind"] == "close":
+            close_tag = ev["tag"]
+            for k in range(len(stack) - 1, -1, -1):
+                if stack[k]["tag"] == close_tag or (
+                    stack[k]["tag"].lower() == close_tag.lower() and stack[k]["tag"].islower()
+                ):
+                    opener = stack.pop(k)
+                    if opener["disclosure"]:
+                        disclosure_spans.append((opener["start"], ev["end"]))
+                    break
+
+    # Emit leaf elements (and attribute-bearing tags) outside disclosure & raw spans
+    elements: list[dict[str, Any]] = []
+    for idx, ev in enumerate(filtered):
+        if ev["kind"] != "open" or _in_spans(ev["start"], disclosure_spans):
+            continue
+        direct_text = ""
+        elem_end = ev["end"]
+        if not ev["self_closing"] and idx + 1 < len(filtered):
+            nxt_ev = filtered[idx + 1]
+            if nxt_ev["kind"] == "close" and nxt_ev["tag"].lower() == ev["tag"].lower():
+                direct_text = text[ev["end"] : nxt_ev["start"]]
+                elem_end = nxt_ev["end"]
+        elements.append(
+            {
+                "tag": ev["tag"],
+                "attrs": ev["attrs"],
+                "text": direct_text,
+                "start": ev["start"],
+                "end": elem_end,
+            }
+        )
+    return elements
+
+
+def _extract_vue_sections(raw_text: str) -> tuple[str, str]:
+    """Return (template_masked_for_markup, script_masked_for_code) preserving line numbers."""
+    n = len(raw_text)
+    tmpl_chars = ["\n" if ch == "\n" else " " for ch in raw_text]
+    script_chars = ["\n" if ch == "\n" else " " for ch in raw_text]
+
+    sec_open = re.compile(r"<(template|script|style)\b[^>]*>", re.IGNORECASE)
     pos = 0
     while pos < n:
-        m = DISCLOSURE_OPEN_RE.search(text, pos)
+        m = sec_open.search(raw_text, pos)
         if not m:
             break
-        tag = m.group("tag") or m.group("divtag")
-        attrs = m.group("attrs") if m.group("tag") is not None else (m.group("divattrs") or "")
-        if attrs.rstrip().endswith("/"):
-            pos = m.end()
+        kind = m.group(1).lower()
+        body_start = m.end()
+        close_re = re.compile(rf"</{kind}\s*>", re.IGNORECASE)
+        if kind == "template":
+            # Match nested <template> tags cleanly
+            depth = 1
+            cur = body_start
+            t_re = re.compile(r"<(/?)template\b[^>]*>", re.IGNORECASE)
+            body_end = n
+            while depth > 0:
+                tm = t_re.search(raw_text, cur)
+                if not tm:
+                    body_end = n
+                    break
+                if tm.group(1) == "/":
+                    depth -= 1
+                    if depth == 0:
+                        body_end = tm.start()
+                        pos = tm.end()
+                        break
+                else:
+                    depth += 1
+                cur = tm.end()
+            else:
+                pos = body_end
+            for k in range(body_start, body_end):
+                tmpl_chars[k] = raw_text[k]
+        else:
+            cm = close_re.search(raw_text, body_start)
+            body_end = cm.start() if cm else n
+            pos = cm.end() if cm else n
+            if kind == "script":
+                for k in range(body_start, body_end):
+                    script_chars[k] = raw_text[k]
+
+    return "".join(tmpl_chars), "".join(script_chars)
+
+
+def _decode_js_string(raw_inner: str) -> str:
+    """Decode common JS string escape sequences safely."""
+    return (
+        raw_inner.replace(r"\"", '"')
+        .replace(r"\'", "'")
+        .replace(r"\n", " ")
+        .replace(r"\t", " ")
+        .replace(r"\\", "\\")
+    )
+
+
+def _extract_js_object_strings(code_text: str, nl_offsets: list[int]) -> list[tuple[str, str, int]]:
+    """Linear-time JS/TS object-literal string extractor preserving full dotted parent key paths.
+
+    Handles both nested i18n objects (`export default { methodology: { summary: "..." }, card: { direction: "..." } }`)
+    and flat dotted-key dictionaries (`"card.subtitle": "..."`).
+    """
+    n = len(code_text)
+    i = 0
+    results: list[tuple[str, str, int]] = []
+    # Stack holds tuples of (brace_is_object: bool, key_segment: str | None)
+    brace_stack: list[tuple[bool, str | None]] = []
+    pending_key: str | None = None
+    expecting_value = False
+    ident_re = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
+
+    def _current_path(leaf: str) -> str:
+        parts = [seg for is_obj, seg in brace_stack if is_obj and seg]
+        parts.append(leaf)
+        return ".".join(parts)
+
+    while i < n:
+        ch = code_text[i]
+        if ch.isspace():
+            i += 1
             continue
-        start = m.start()
-        depth = 1
-        cursor = m.end()
-        tag_re = re.compile(rf"<(/?){re.escape(tag)}\b([^>]*)>", re.IGNORECASE)
-        end_pos = n
-        while depth > 0:
-            tm = tag_re.search(text, cursor)
-            if not tm:
-                end_pos = n
-                break
-            is_close = tm.group(1) == "/"
-            is_self = tm.group(2).rstrip().endswith("/")
-            if is_close:
-                depth -= 1
-            elif not is_self:
-                depth += 1
-            cursor = tm.end()
-            if depth == 0:
-                end_pos = tm.end()
-        for idx in range(start, end_pos):
-            if chars[idx] != "\n":
-                chars[idx] = " "
-        pos = end_pos
-    return "".join(chars)
 
+        if ch in ('"', "'", "`"):
+            quote = ch
+            str_start = i
+            j = i + 1
+            has_template_expr = False
+            while j < n:
+                c = code_text[j]
+                if c == "\\" and j + 1 < n:
+                    j += 2
+                    continue
+                if quote == "`" and c == "$" and j + 1 < n and code_text[j + 1] == "{":
+                    has_template_expr = True
+                if c == quote:
+                    break
+                if c == "\n" and quote in ("'", '"'):
+                    break
+                j += 1
+            if j >= n or code_text[j] != quote:
+                i = j + 1
+                pending_key = None
+                expecting_value = False
+                continue
 
-def _line_number_at(text: str, offset: int) -> int:
-    return text.count("\n", 0, offset) + 1
+            raw_val = code_text[str_start + 1 : j]
+            after = j + 1
+            while after < n and code_text[after].isspace():
+                after += 1
+
+            if expecting_value and pending_key is not None:
+                if not has_template_expr:
+                    val = _decode_js_string(raw_val)
+                    full_key = _current_path(pending_key)
+                    results.append((full_key, val, _offset_to_line(nl_offsets, str_start)))
+                pending_key = None
+                expecting_value = False
+                i = j + 1
+                continue
+
+            # Quoted property key if followed by `:`
+            if after < n and code_text[after] == ":" and not has_template_expr:
+                pending_key = _decode_js_string(raw_val)
+                expecting_value = True
+                i = after + 1
+                continue
+
+            pending_key = None
+            expecting_value = False
+            i = j + 1
+            continue
+
+        if ch == "{":
+            if expecting_value and pending_key is not None:
+                brace_stack.append((True, pending_key))
+            else:
+                # Top-level `export default {` or `const zh = {` opens an object container with no prefix segment
+                brace_stack.append((True, None))
+            pending_key = None
+            expecting_value = False
+            i += 1
+            continue
+
+        if ch == "}":
+            if brace_stack:
+                brace_stack.pop()
+            pending_key = None
+            expecting_value = False
+            i += 1
+            continue
+
+        if ch in (",", ";", "(", ")", "[", "]"):
+            pending_key = None
+            expecting_value = False
+            i += 1
+            continue
+
+        m_id = ident_re.match(code_text, i)
+        if m_id:
+            ident = m_id.group(0)
+            after = m_id.end()
+            while after < n and code_text[after].isspace():
+                after += 1
+            if not expecting_value and after < n and code_text[after] == ":":
+                # Avoid ternary `cond ? a : b` by checking if we are inside braces
+                if brace_stack:
+                    pending_key = ident
+                    expecting_value = True
+                    i = after + 1
+                    continue
+            pending_key = None
+            expecting_value = False
+            i = m_id.end()
+            continue
+
+        pending_key = None
+        expecting_value = False
+        i += 1
+
+    return results
 
 
 def _normalize_whitespace(raw: str) -> str:
@@ -660,47 +1199,94 @@ def _evaluate_text(
         )
 
 
-def _find_json_key_line(raw_lines: list[str], leaf_key: str, value_snippet: str) -> int:
-    quoted_key = json.dumps(leaf_key, ensure_ascii=False)
-    snippet_prefix = value_snippet[:24]
-    fallback = 1
-    for idx, line in enumerate(raw_lines, start=1):
-        if quoted_key in line:
-            if fallback == 1:
-                fallback = idx
-            if not snippet_prefix or snippet_prefix in line:
-                return idx
-    return fallback
+JSON_TOKEN_RE = re.compile(
+    r'\s*(?:(?P<str>"(?:\\.|[^"\\])*")|(?P<punct>[{}\[\]:,])|(?P<other>true|false|null|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?))'
+)
 
 
-def _walk_json_strings(
-    obj: Any,
-    prefix: str = "",
-    depth: int = 0,
-    max_depth: int = 64,
-) -> list[tuple[str, str, str]]:
-    if depth > max_depth:
-        return []
-    out: list[tuple[str, str, str]] = []
-    if isinstance(obj, dict):
-        if depth == 0 and isinstance(obj.get("strings"), dict) and "_meta" in obj:
-            return _walk_json_strings(obj["strings"], "", depth + 1, max_depth)
-        for k, v in obj.items():
-            if not isinstance(k, str) or k in SKIP_JSON_KEYS:
-                continue
-            full_key = f"{prefix}.{k}" if prefix else k
-            if isinstance(v, str):
-                out.append((full_key, k, v))
-            elif isinstance(v, (dict, list)):
-                out.extend(_walk_json_strings(v, full_key, depth + 1, max_depth))
-    elif isinstance(obj, list):
-        for idx, item in enumerate(obj):
-            full_key = f"{prefix}[{idx}]"
-            if isinstance(item, str):
-                out.append((full_key, str(idx), item))
-            elif isinstance(item, (dict, list)):
-                out.extend(_walk_json_strings(item, full_key, depth + 1, max_depth))
-    return out
+def _extract_json_strings_with_lines(raw_text: str) -> tuple[list[tuple[str, str, int]], str | None]:
+    """Single-pass O(N) JSON string extractor with exact line numbers and hard depth limit."""
+    # Validate syntax first with stdlib json.loads (fast C parser)
+    try:
+        parsed = json.loads(raw_text)
+    except (json.JSONDecodeError, RecursionError) as exc:
+        return [], f"invalid JSON: {exc}"
+
+    has_meta_strings_envelope = isinstance(parsed, dict) and "_meta" in parsed and isinstance(parsed.get("strings"), dict)
+    nl_offsets = _newline_offsets(raw_text)
+    tokens: list[tuple[str, str, int]] = []
+    for m in JSON_TOKEN_RE.finditer(raw_text):
+        if m.group("str") is not None:
+            tokens.append(("str", m.group("str"), m.start("str")))
+        elif m.group("punct") is not None:
+            tokens.append(("punct", m.group("punct"), m.start("punct")))
+        else:
+            tokens.append(("other", m.group("other"), m.start("other")))
+
+    out: list[tuple[str, str, int]] = []
+    pos = 0
+    total = len(tokens)
+    depth_exceeded = False
+
+    def _parse_value(prefix: str, leaf_key: str, depth: int, skip_subtree: bool) -> None:
+        nonlocal pos, depth_exceeded
+        if depth > MAX_JSON_DEPTH:
+            depth_exceeded = True
+            return
+        if pos >= total:
+            return
+        kind, val, offset = tokens[pos]
+        if kind == "str":
+            pos += 1
+            if not skip_subtree and leaf_key not in SKIP_SCALAR_KEYS:
+                decoded = json.loads(val)
+                out.append((prefix, decoded, _offset_to_line(nl_offsets, offset)))
+            return
+        if kind == "other":
+            pos += 1
+            return
+        if kind == "punct" and val == "{":
+            pos += 1
+            while pos < total:
+                if tokens[pos][0] == "punct" and tokens[pos][1] == "}":
+                    pos += 1
+                    return
+                if tokens[pos][0] != "str":
+                    pos += 1
+                    continue
+                k = json.loads(tokens[pos][1])
+                pos += 1
+                if pos < total and tokens[pos][1] == ":":
+                    pos += 1
+                child_skip = skip_subtree or (k in SKIP_CONTAINER_KEYS)
+                # Unwrap top-level `strings` envelope while STILL scanning any other non-meta sibling keys
+                if depth == 0 and has_meta_strings_envelope and k == "strings":
+                    child_prefix = ""
+                else:
+                    child_prefix = f"{prefix}.{k}" if prefix else k
+                _parse_value(child_prefix, k, depth + 1, child_skip)
+                if pos < total and tokens[pos][1] == ",":
+                    pos += 1
+            return
+        if kind == "punct" and val == "[":
+            pos += 1
+            idx = 0
+            while pos < total:
+                if tokens[pos][0] == "punct" and tokens[pos][1] == "]":
+                    pos += 1
+                    return
+                child_prefix = f"{prefix}[{idx}]"
+                _parse_value(child_prefix, str(idx), depth + 1, skip_subtree)
+                idx += 1
+                if pos < total and tokens[pos][1] == ",":
+                    pos += 1
+            return
+        pos += 1
+
+    _parse_value("", "", 0, False)
+    if depth_exceeded:
+        return [], f"JSON nesting exceeds max depth {MAX_JSON_DEPTH}"
+    return out, None
 
 
 def _scan_json_file(
@@ -716,17 +1302,14 @@ def _scan_json_file(
     chrome_patterns: list[tuple[str, re.Pattern[str], str]],
     microcopy_patterns: list[tuple[str, re.Pattern[str], str]],
 ) -> str | None:
-    try:
-        data = json.loads(raw_text)
-    except (json.JSONDecodeError, RecursionError) as exc:
-        return f"invalid JSON: {exc}"
+    items, err = _extract_json_strings_with_lines(raw_text)
+    if err is not None:
+        return err
 
-    raw_lines = raw_text.splitlines()
-    for full_key, leaf_key, val in _walk_json_strings(data):
+    for full_key, val, line in items:
         if _is_exempt_key(full_key, exempt_key_res, allowlist_keys):
             continue
-        line = _find_json_key_line(raw_lines, leaf_key, val)
-        is_expl = bool(EXPLANATION_SLOT_RE.search(full_key))
+        is_expl = _is_explanation_slot(full_key)
         _evaluate_text(
             text=val,
             rel=rel,
@@ -754,6 +1337,19 @@ def _extract_class_value(attrs: str) -> str:
     return m.group(1) if m.group(1) is not None else (m.group(2) or "")
 
 
+def _is_likely_ui_js_string(full_key: str, leaf_key: str, val: str) -> bool:
+    clean = _normalize_whitespace(val)
+    if not clean:
+        return False
+    if leaf_key in SKIP_SCALAR_KEYS or leaf_key in SKIP_CONTAINER_KEYS:
+        return False
+    if _is_explanation_slot(full_key) or "." in full_key:
+        return not bool(TECHNICAL_VALUE_RE.fullmatch(clean))
+    if _has_cjk(clean) or " " in clean:
+        return True
+    return False
+
+
 def _scan_template_and_code_file(
     rel: str,
     ext: str,
@@ -769,130 +1365,142 @@ def _scan_template_and_code_file(
     microcopy_patterns: list[tuple[str, re.Pattern[str], str]],
 ) -> None:
     ignored_lines = _extract_inline_ignored_lines(raw_text)
-    is_markup = ext in TEMPLATE_EXTS
-    no_comments = _strip_comments_preserve_lines(raw_text, is_markup=is_markup)
-    masked = _mask_disclosure_regions(no_comments) if is_markup else no_comments
-    masked_lines = masked.splitlines()
+    nl_offsets = _newline_offsets(raw_text)
 
-    if is_markup:
-        for m in TAG_TEXT_RE.finditer(masked):
-            tag = m.group("tag")
-            attrs = m.group("attrs")
-            text = _normalize_whitespace(m.group("text"))
-            if not text:
-                continue
+    markup_text: str | None = None
+    code_text: str | None = None
+    is_jsx = ext in JSX_EXTS
+
+    if ext in {".html", ".htm"}:
+        markup_text = _strip_html_comments_preserve_lines(raw_text)
+    elif ext == ".vue":
+        tmpl_raw, script_raw = _extract_vue_sections(raw_text)
+        markup_text = _strip_html_comments_preserve_lines(tmpl_raw)
+        code_text = _strip_js_comments_preserve_lines(script_raw)
+    elif ext in JSX_EXTS:
+        cleaned = _strip_jsx_comments_preserve_lines(raw_text)
+        markup_text = cleaned
+        code_text = cleaned
+    elif ext in CODE_EXTS:
+        code_text = _strip_js_comments_preserve_lines(raw_text)
+
+    if markup_text is not None:
+        markup_lines = markup_text.splitlines()
+        elements = _scan_markup_tokens(markup_text, is_jsx=is_jsx)
+        for elem in elements:
+            tag = elem["tag"]
+            attrs = elem["attrs"]
             cls = _extract_class_value(attrs)
-            line = _line_number_at(masked, m.start())
-            if line in ignored_lines:
-                continue
-            is_expl = bool(EXPLANATION_SLOT_RE.search(cls) or tag.lower() in {"p", "small", "figcaption"})
-            _evaluate_text(
-                text=text,
-                rel=rel,
-                line=line,
-                slot_name=f"<{tag}>",
-                is_explanation_slot=is_expl,
-                exempt_budget=False,
-                ignored_lines=ignored_lines,
-                buckets=buckets,
-                seen=seen,
-                max_cjk_chars=max_cjk_chars,
-                max_latin_chars=max_latin_chars,
-                narration_patterns=narration_patterns,
-                chrome_patterns=chrome_patterns,
-                microcopy_patterns=microcopy_patterns,
-            )
+            line = _offset_to_line(nl_offsets, elem["start"])
+            text = _normalize_whitespace(elem["text"])
 
-            if EYEBROW_CLASS_RE.search(cls) and EYEBROW_FILLER_RE.search(text):
-                _record_finding(
-                    buckets,
-                    seen,
-                    "copy_slot_bloat",
-                    rel,
-                    line,
-                    "decorative-eyebrow-pill",
-                    text,
-                    "Delete decorative eyebrow/pill slot above card or chart title.",
+            if text and line not in ignored_lines:
+                is_expl = bool(_is_explanation_slot(cls) or tag.lower() in {"p", "small", "figcaption"})
+                _evaluate_text(
+                    text=text,
+                    rel=rel,
+                    line=line,
+                    slot_name=f"<{tag}>",
+                    is_explanation_slot=is_expl,
+                    exempt_budget=False,
+                    ignored_lines=ignored_lines,
+                    buckets=buckets,
+                    seen=seen,
+                    max_cjk_chars=max_cjk_chars,
+                    max_latin_chars=max_latin_chars,
+                    narration_patterns=narration_patterns,
+                    chrome_patterns=chrome_patterns,
+                    microcopy_patterns=microcopy_patterns,
                 )
 
-            if FOOTNOTE_CLASS_RE.search(cls):
-                _record_finding(
-                    buckets,
-                    seen,
-                    "copy_slot_bloat",
-                    rel,
-                    line,
-                    "exposed-card-footnote",
-                    text,
-                    "Remove exposed footnote from card DOM or move into a `?` popover / methodology link.",
-                )
-
-            if SUBTITLE_CLASS_RE.search(cls):
-                end_line = _line_number_at(masked, m.end())
-                window = "\n".join(masked_lines[end_line : min(len(masked_lines), end_line + 8)])
-                if TAB_CONTROL_RE.search(window) or window.lower().count("<button") >= 2:
+                if EYEBROW_CLASS_RE.search(cls) and EYEBROW_FILLER_RE.search(text):
                     _record_finding(
                         buckets,
                         seen,
                         "copy_slot_bloat",
                         rel,
                         line,
-                        "subtitle-above-tabs",
+                        "decorative-eyebrow-pill",
                         text,
-                        "Delete subtitle slot directly above tabs/filters; the controls already explain themselves.",
+                        "Delete decorative eyebrow/pill slot above card or chart title.",
                     )
 
-        for m in COPY_ATTR_RE.finditer(masked):
-            attr_name = m.group(1)
-            val = m.group(2) if m.group(2) is not None else (m.group(3) or "")
-            line = _line_number_at(masked, m.start())
-            is_expl = bool(EXPLANATION_SLOT_RE.search(attr_name))
-            _evaluate_text(
-                text=val,
-                rel=rel,
-                line=line,
-                slot_name=attr_name,
-                is_explanation_slot=is_expl,
-                exempt_budget=False,
-                ignored_lines=ignored_lines,
-                buckets=buckets,
-                seen=seen,
-                max_cjk_chars=max_cjk_chars,
-                max_latin_chars=max_latin_chars,
-                narration_patterns=narration_patterns,
-                chrome_patterns=chrome_patterns,
-                microcopy_patterns=microcopy_patterns,
-            )
-            if line not in ignored_lines and attr_name.lower() in {"subtitle", "description"} and val.strip():
-                end_line = _line_number_at(masked, m.end())
-                window = "\n".join(masked_lines[end_line : min(len(masked_lines), end_line + 8)])
-                if TAB_CONTROL_RE.search(window) or window.lower().count("<button") >= 2:
+                if FOOTNOTE_CLASS_RE.search(cls):
                     _record_finding(
                         buckets,
                         seen,
                         "copy_slot_bloat",
                         rel,
                         line,
-                        "subtitle-above-tabs",
-                        val.strip(),
-                        "Delete subtitle/description prop directly above tabs/filters; controls explain themselves.",
+                        "exposed-card-footnote",
+                        text,
+                        "Remove exposed footnote from card DOM or move into a `?` popover / methodology link.",
                     )
 
-    if ext in CODE_EXTS:
-        for m in JS_PROP_RE.finditer(masked):
-            prop_key = m.group(1) or m.group(2) or ""
-            val = m.group(3) if m.group(3) is not None else (m.group(4) or "")
-            if not prop_key or prop_key in SKIP_JSON_KEYS or _is_exempt_key(prop_key, exempt_key_res, allowlist_keys):
+                if SUBTITLE_CLASS_RE.search(cls):
+                    end_line = _offset_to_line(nl_offsets, elem["end"])
+                    window = "\n".join(markup_lines[end_line : min(len(markup_lines), end_line + 8)])
+                    if TAB_CONTROL_RE.search(window) or window.lower().count("<button") >= 2:
+                        _record_finding(
+                            buckets,
+                            seen,
+                            "copy_slot_bloat",
+                            rel,
+                            line,
+                            "subtitle-above-tabs",
+                            text,
+                            "Delete subtitle slot directly above tabs/filters; the controls already explain themselves.",
+                        )
+
+            for m_attr in COPY_ATTR_RE.finditer(attrs):
+                attr_name = m_attr.group(1)
+                val = m_attr.group(2) if m_attr.group(2) is not None else (m_attr.group(3) or "")
+                attr_line = _offset_to_line(nl_offsets, elem["start"] + len(tag) + 1 + m_attr.start())
+                is_expl = _is_explanation_slot(attr_name)
+                _evaluate_text(
+                    text=val,
+                    rel=rel,
+                    line=attr_line,
+                    slot_name=attr_name,
+                    is_explanation_slot=is_expl,
+                    exempt_budget=False,
+                    ignored_lines=ignored_lines,
+                    buckets=buckets,
+                    seen=seen,
+                    max_cjk_chars=max_cjk_chars,
+                    max_latin_chars=max_latin_chars,
+                    narration_patterns=narration_patterns,
+                    chrome_patterns=chrome_patterns,
+                    microcopy_patterns=microcopy_patterns,
+                )
+                if attr_line not in ignored_lines and attr_name.lower() in {"subtitle", "description"} and val.strip():
+                    end_line = _offset_to_line(nl_offsets, elem["end"])
+                    window = "\n".join(markup_lines[end_line : min(len(markup_lines), end_line + 8)])
+                    if TAB_CONTROL_RE.search(window) or window.lower().count("<button") >= 2:
+                        _record_finding(
+                            buckets,
+                            seen,
+                            "copy_slot_bloat",
+                            rel,
+                            attr_line,
+                            "subtitle-above-tabs",
+                            val.strip(),
+                            "Delete subtitle/description prop directly above tabs/filters; controls explain themselves.",
+                        )
+
+    if code_text is not None:
+        for full_key, val, line in _extract_js_object_strings(code_text, nl_offsets):
+            leaf_key = full_key.rsplit(".", 1)[-1]
+            if _is_exempt_key(full_key, exempt_key_res, allowlist_keys):
                 continue
-            if m.group(1) is not None and "." not in prop_key and not EXPLANATION_SLOT_RE.search(prop_key):
+            if not _is_likely_ui_js_string(full_key, leaf_key, val):
                 continue
-            line = _line_number_at(masked, m.start())
-            is_expl = bool(EXPLANATION_SLOT_RE.search(prop_key))
+            is_expl = _is_explanation_slot(full_key)
             _evaluate_text(
                 text=val,
                 rel=rel,
                 line=line,
-                slot_name=prop_key,
+                slot_name=full_key,
                 is_explanation_slot=is_expl,
                 exempt_budget=False,
                 ignored_lines=ignored_lines,
@@ -903,25 +1511,44 @@ def _scan_template_and_code_file(
                 narration_patterns=narration_patterns,
                 chrome_patterns=chrome_patterns,
                 microcopy_patterns=microcopy_patterns,
-                key=prop_key,
+                key=full_key,
             )
+
+
+def _walk_source_files(root: Path) -> list[Path]:
+    """Prune IGNORED_DIRS before descending (avoids walking node_modules / .git)."""
+    results: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in IGNORED_DIRS)
+        dp = Path(dirpath)
+        for fname in sorted(filenames):
+            results.append(dp / fname)
+    return results
 
 
 def _iter_target_files(src_root: Path, extra_i18n: list[Path], excludes: list[str]) -> list[tuple[Path, str]]:
     found: dict[Path, str] = {}
+    used_prefixes: set[str] = set()
 
-    def _collect(root: Path, base_for_rel: Path, prefix: str = "") -> None:
+    def _collect(root: Path, base_for_rel: Path, prefix: str = "", explicit_file: bool = False) -> None:
         if root.is_file():
-            rel = _normalize_rel_path(prefix or root.name)
+            ext = root.suffix.lower()
+            if ext not in SOURCE_EXTS:
+                if explicit_file:
+                    raise ValueError(
+                        f"unsupported --i18n file extension '{ext or '<none>'}' for {root} "
+                        f"(supported: {', '.join(sorted(SOURCE_EXTS))})"
+                    )
+                return
+            if root.is_relative_to(base_for_rel):
+                rel = _normalize_rel_path(root.relative_to(base_for_rel).as_posix())
+            else:
+                rel = _normalize_rel_path(prefix or root.name)
             if not _matches_any_glob(rel, excludes):
                 found[root.resolve()] = rel
             return
-        for path in sorted(root.rglob("*")):
-            if not path.is_file():
-                continue
-            rel_parts = path.relative_to(root).parts
-            if any(part in IGNORED_DIRS for part in rel_parts):
-                continue
+
+        for path in _walk_source_files(root):
             ext = path.suffix.lower()
             if ext not in SOURCE_EXTS:
                 continue
@@ -943,20 +1570,19 @@ def _iter_target_files(src_root: Path, extra_i18n: list[Path], excludes: list[st
             found[path.resolve()] = rel_posix
 
     _collect(src_root, src_root)
-    used_rels = set(found.values())
     for idx, extra in enumerate(extra_i18n, start=1):
         p = extra.resolve()
         if not p.exists():
             raise FileNotFoundError(f"i18n path not found: {p}")
         if p.is_relative_to(src_root):
-            _collect(p, src_root)
+            _collect(p, src_root, explicit_file=p.is_file())
             continue
         parent_tag = p.parent.name if p.parent.name else f"extra{idx}"
-        base_prefix = f"@i18n/{parent_tag}/{p.name}" if p.is_file() else f"@i18n/{p.name}"
-        if base_prefix in used_rels:
+        base_prefix = f"@i18n/{parent_tag}/{p.name}"
+        if base_prefix in used_prefixes:
             base_prefix = f"@i18n/{idx}-{parent_tag}/{p.name}"
-        _collect(p, src_root, prefix=base_prefix)
-        used_rels.update(found.values())
+        used_prefixes.add(base_prefix)
+        _collect(p, src_root, prefix=base_prefix, explicit_file=p.is_file())
 
     return sorted(found.items(), key=lambda kv: kv[1])
 
@@ -1007,8 +1633,8 @@ def scan_source(
             continue
 
         try:
-            raw_text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError as exc:
+            raw_text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
             unreadable_files.append({"file": rel, "error": str(exc)})
             continue
 
@@ -1050,6 +1676,8 @@ def scan_source(
     return {
         "src": str(src_root),
         "config": cfg["config_path"],
+        "i18n": sorted(str(Path(p).resolve()) for p in (extra_i18n or [])),
+        "exclude": sorted(excludes or []),
         "scanned_files": scanned_files,
         "skipped_large_files": skipped_large_files,
         "unreadable_files": unreadable_files,
@@ -1070,7 +1698,7 @@ def _load_ledger(run_dir: Path) -> dict[str, Any]:
         raise FileNotFoundError(f"ledger not found: {lp} (run `init` first)")
     try:
         data = json.loads(lp.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
         raise ValueError(f"corrupt ledger JSON at {lp}: {exc}") from exc
     if not isinstance(data, dict) or not isinstance(data.get("files"), dict):
         raise ValueError(f"invalid ledger structure at {lp}: expected JSON object with 'files' map")
@@ -1111,7 +1739,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
             excludes=args.exclude or [],
             config_path=Path(args.config) if args.config else None,
         )
-    except (FileNotFoundError, ValueError) as exc:
+    except (FileNotFoundError, ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
@@ -1122,11 +1750,21 @@ def cmd_scan(args: argparse.Namespace) -> int:
     print(f"Scanned {report['scanned_files']} files under {report['src']}")
     if report["unreadable_files"]:
         print(f"  {'unreadable_files':<24} {len(report['unreadable_files']):>4} file(s)")
+    if report["skipped_large_files"]:
+        print(f"  {'skipped_large_files':<24} {len(report['skipped_large_files']):>4} file(s)")
     for bucket in ALL_BUCKETS:
         print(
             f"  {bucket:<24} {report['counts'][bucket]:>4} hits across "
             f"{report['unique_file_counts'][bucket]:>3} files"
         )
+    if report["unreadable_files"]:
+        print(f"\n[unreadable_files] ({len(report['unreadable_files'])} files)")
+        for bad in report["unreadable_files"]:
+            print(f"  - {bad['file']}: {bad['error']}")
+    if report["skipped_large_files"]:
+        print(f"\n[skipped_large_files] ({len(report['skipped_large_files'])} files exceeding {MAX_SCAN_BYTES} bytes)")
+        for lf in report["skipped_large_files"]:
+            print(f"  - {lf}: exceeds {MAX_SCAN_BYTES}-byte scan limit (exclude explicitly if generated)")
     for bucket in ALL_BUCKETS:
         findings = report["findings"][bucket]
         if findings:
@@ -1147,7 +1785,7 @@ def cmd_lint(args: argparse.Namespace) -> int:
             excludes=args.exclude or [],
             config_path=Path(args.config) if args.config else None,
         )
-    except (FileNotFoundError, ValueError) as exc:
+    except (FileNotFoundError, ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
@@ -1161,7 +1799,7 @@ def cmd_lint(args: argparse.Namespace) -> int:
     report["blocking_count"] = len(blocking_findings)
     report["blocking_findings"] = blocking_findings
 
-    failed = bool(blocking_findings or report["unreadable_files"])
+    failed = bool(blocking_findings or report["unreadable_files"] or report["skipped_large_files"])
     if args.json:
         print(json.dumps(report, indent=2, ensure_ascii=False))
         return 1 if failed else 0
@@ -1172,10 +1810,13 @@ def cmd_lint(args: argparse.Namespace) -> int:
 
     print(
         f"FAIL ui-copy-restraint lint ({len(blocking_findings)} blocking hit(s), "
-        f"{len(report['unreadable_files'])} unreadable file(s))"
+        f"{len(report['unreadable_files'])} unreadable file(s), "
+        f"{len(report['skipped_large_files'])} oversized file(s))"
     )
     for bad in report["unreadable_files"]:
         print(f"  [unreadable] {bad['file']}: {bad['error']}")
+    for lf in report["skipped_large_files"]:
+        print(f"  [skipped-large] {lf}: exceeds {MAX_SCAN_BYTES}-byte limit (exclude explicitly if generated)")
     for item in blocking_findings:
         loc = f"{item['file']}:{item['line']}"
         if item.get("key"):
@@ -1195,6 +1836,11 @@ def cmd_init(args: argparse.Namespace) -> int:
         )
         return 2
 
+    lp = _ledger_path(run_dir)
+    if lp.exists() and not args.force:
+        print(f"error: ledger already exists at {lp} (pass --force to overwrite)", file=sys.stderr)
+        return 2
+
     try:
         report = scan_source(
             Path(args.src),
@@ -1202,8 +1848,16 @@ def cmd_init(args: argparse.Namespace) -> int:
             excludes=args.exclude or [],
             config_path=Path(args.config) if args.config else None,
         )
-    except (FileNotFoundError, ValueError) as exc:
+    except (FileNotFoundError, ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    if report["unreadable_files"] or report["skipped_large_files"]:
+        print("error: baseline scan incomplete; fix or exclude unreadable/oversized files before `init`:", file=sys.stderr)
+        for bad in report["unreadable_files"]:
+            print(f"  [unreadable] {bad['file']}: {bad['error']}", file=sys.stderr)
+        for lf in report["skipped_large_files"]:
+            print(f"  [skipped-large] {lf}: exceeds {MAX_SCAN_BYTES}-byte limit", file=sys.stderr)
         return 2
 
     file_buckets: dict[str, list[str]] = {}
@@ -1226,13 +1880,20 @@ def cmd_init(args: argparse.Namespace) -> int:
         "mode": args.mode,
         "src": report["src"],
         "config": report["config"],
+        "i18n": report["i18n"],
+        "exclude": report["exclude"],
         "created_at": now,
         "updated_at": now,
         "baseline_counts": report["counts"],
         "files": files_map,
     }
-    _save_ledger(run_dir, ledger)
-    print(f"Initialized ledger at {_ledger_path(run_dir)} ({len(files_map)} tracked file(s), mode={args.mode})")
+    try:
+        _save_ledger(run_dir, ledger)
+    except OSError as exc:
+        print(f"error: failed to write ledger at {lp}: {exc}", file=sys.stderr)
+        return 2
+
+    print(f"Initialized ledger at {lp} ({len(files_map)} tracked file(s), mode={args.mode})")
     return 0
 
 
@@ -1240,7 +1901,7 @@ def cmd_mark(args: argparse.Namespace) -> int:
     run_dir = Path(args.dir).resolve()
     try:
         ledger = _load_ledger(run_dir)
-    except (FileNotFoundError, ValueError) as exc:
+    except (FileNotFoundError, ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
@@ -1254,6 +1915,10 @@ def cmd_mark(args: argparse.Namespace) -> int:
         return 2
 
     rel = _normalize_rel_path(args.file)
+    if not rel:
+        print("error: --file must resolve to a non-empty relative path", file=sys.stderr)
+        return 2
+
     files_map: dict[str, Any] = ledger["files"]
     if rel not in files_map:
         if not args.add:
@@ -1265,13 +1930,21 @@ def cmd_mark(args: argparse.Namespace) -> int:
         files_map[rel] = {"status": args.status, "buckets": ["manual"], "note": note, "updated_at": _utc_now()}
     else:
         entry = files_map[rel]
+        if not isinstance(entry, dict):
+            print(f"error: corrupt ledger entry for '{rel}' (expected object)", file=sys.stderr)
+            return 2
         entry["status"] = args.status
         if note or args.status != "exempt":
             entry["note"] = note
         entry["updated_at"] = _utc_now()
 
     ledger["updated_at"] = _utc_now()
-    _save_ledger(run_dir, ledger)
+    try:
+        _save_ledger(run_dir, ledger)
+    except OSError as exc:
+        print(f"error: failed to save ledger at {_ledger_path(run_dir)}: {exc}", file=sys.stderr)
+        return 2
+
     print(f"Marked {rel} -> {args.status}" + (f" ({note})" if note else ""))
     return 0
 
@@ -1280,7 +1953,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     run_dir = Path(args.dir).resolve()
     try:
         ledger = _load_ledger(run_dir)
-    except (FileNotFoundError, ValueError) as exc:
+    except (FileNotFoundError, ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
@@ -1288,7 +1961,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     files_map: dict[str, Any] = ledger["files"]
     for entry in files_map.values():
         st = entry.get("status") if isinstance(entry, dict) else None
-        if st in summary:
+        if isinstance(st, str) and st in VALID_STATUSES:
             summary[st] += 1
         else:
             summary["invalid"] += 1
@@ -1300,11 +1973,15 @@ def cmd_status(args: argparse.Namespace) -> int:
 
     print(
         f"Ledger ({ledger.get('mode', 'strip')}): total={summary['total']} "
-        f"done={summary['done']} exempt={summary['exempt']} pending={summary['pending']}"
+        f"done={summary['done']} exempt={summary['exempt']} pending={summary['pending']} invalid={summary['invalid']}"
     )
     for rel, entry in sorted(files_map.items()):
-        st = entry.get("status", "invalid")
-        note = entry.get("note", "")
+        if not isinstance(entry, dict):
+            print(f"  [invalid] {rel} — corrupt entry")
+            continue
+        raw_st = entry.get("status")
+        st = raw_st if isinstance(raw_st, str) and raw_st in VALID_STATUSES else "invalid"
+        note = str(entry.get("note") or "")
         suffix = f" — {note}" if note else ""
         print(f"  [{st:<7}] {rel}{suffix}")
     return 0
@@ -1320,14 +1997,32 @@ def cmd_check(args: argparse.Namespace) -> int:
             excludes=args.exclude or [],
             config_path=Path(args.config) if args.config else None,
         )
-    except (FileNotFoundError, ValueError) as exc:
+    except (FileNotFoundError, ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
+    # Enforce scope parity with `init` so wrong --src or dropped --i18n/--exclude/--config cannot produce a sham PASS
+    scope_mismatches: list[str] = []
+    if ledger.get("src") and report["src"] != ledger["src"]:
+        scope_mismatches.append(f"--src ({report['src']} != ledger {ledger['src']})")
+    if "config" in ledger and report["config"] != ledger["config"]:
+        scope_mismatches.append(f"--config ({report['config']} != ledger {ledger['config']})")
+    if "i18n" in ledger and report["i18n"] != ledger["i18n"]:
+        scope_mismatches.append(f"--i18n ({report['i18n']} != ledger {ledger['i18n']})")
+    if "exclude" in ledger and report["exclude"] != ledger["exclude"]:
+        scope_mismatches.append(f"--exclude ({report['exclude']} != ledger {ledger['exclude']})")
+    if scope_mismatches:
+        print(
+            f"error: `check` scope does not match `init` baseline: {'; '.join(scope_mismatches)}",
+            file=sys.stderr,
+        )
+        return 2
+
     failures: list[str] = []
-    if report["unreadable_files"]:
-        bad = ", ".join(u["file"] for u in report["unreadable_files"])
-        failures.append(f"unreadable files: {bad}")
+    for bad in report["unreadable_files"]:
+        failures.append(f"unreadable file {bad['file']}: {bad['error']}")
+    for lf in report["skipped_large_files"]:
+        failures.append(f"oversized file {lf}: exceeds {MAX_SCAN_BYTES}-byte limit (exclude explicitly if generated)")
 
     files_map: dict[str, Any] = ledger["files"]
     pending: list[str] = []
@@ -1375,7 +2070,10 @@ def cmd_check(args: argparse.Namespace) -> int:
             unresolved_by_file.setdefault(rel, []).append(f"{bucket}/{item['rule']}@L{item['line']}")
 
     for rel, hits in sorted(unresolved_by_file.items()):
-        failures.append(f"unresolved hits in {rel}: {', '.join(hits[:5])}" + (f" (+{len(hits) - 5} more)" if len(hits) > 5 else ""))
+        failures.append(
+            f"unresolved hits in {rel}: {', '.join(hits[:5])}"
+            + (f" (+{len(hits) - 5} more)" if len(hits) > 5 else "")
+        )
 
     if failures:
         print(f"FAIL ui-copy-restraint check ({len(failures)} issue(s))")
@@ -1405,7 +2103,7 @@ def cmd_init_config(args: argparse.Namespace) -> int:
             "*reports*.json",
         ],
         "exempt_key_patterns": [
-            r"(?:^|\.)(methodology|tooltip|popover|help)(?:\.|$)",
+            r"(?:^|\.)(methodology|tooltip|popover|help)(?:\.|\[|$)",
         ],
         "allowlist_keys": [],
         "allowlist_files": [],
@@ -1413,8 +2111,12 @@ def cmd_init_config(args: argparse.Namespace) -> int:
         "extra_chrome_patterns": [],
         "extra_microcopy_patterns": [],
     }
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(starter, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    try:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(starter, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    except OSError as exc:
+        print(f"error: failed to write config at {out_path}: {exc}", file=sys.stderr)
+        return 2
     print(f"Wrote starter config to {out_path}")
     return 0
 
@@ -1478,6 +2180,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--src", required=True, help="Frontend source directory to scan.")
     p_init.add_argument("--mode", choices=("strip", "guard"), default="strip", help="Workflow mode.")
     p_init.add_argument("--allow-in-repo", action="store_true", help="Allow run-dir inside a git repo.")
+    p_init.add_argument("--force", action="store_true", help="Overwrite an existing ledger.json.")
     _add_scan_flags(p_init)
     p_init.set_defaults(func=cmd_init)
 
