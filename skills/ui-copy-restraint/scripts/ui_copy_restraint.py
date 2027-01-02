@@ -127,6 +127,7 @@ SKIP_SCALAR_KEYS = {
     "display",
     "position",
     "role",
+    "name",
     "key",
     "format",
     "encoding",
@@ -147,6 +148,7 @@ EXPLANATION_SLOT_CI_RE = re.compile(
 
 INLINE_IGNORE_RE = re.compile(r"ui-copy-restraint-ignore\s*:\s*([^\r\n]*)")
 COMMENT_OPEN_BEFORE_IGNORE_RE = re.compile(r"(?://|/\*|\{\s*/\*|<!--)\s*$")
+TS_GENERIC_ARROW_RE = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*\s*(?:,|\bextends\b)")
 
 UI_NARRATION_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
     (
@@ -378,6 +380,10 @@ def _offset_to_line(nl_offsets: list[int], offset: int) -> int:
     return bisect_right(nl_offsets, offset - 1) + 1
 
 
+def _reject_json_constant(val: str) -> Any:
+    raise ValueError(f"non-standard JSON constant `{val}`")
+
+
 def _compile_extra_patterns(items: Any, field_name: str) -> list[tuple[str, re.Pattern[str], str]]:
     if items is None:
         return []
@@ -428,8 +434,8 @@ def _load_config(src_root: Path, config_path: Path | None) -> dict[str, Any]:
         return cfg
 
     try:
-        raw = json.loads(resolved.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
+        raw = json.loads(resolved.read_text(encoding="utf-8"), parse_constant=_reject_json_constant)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError) as exc:
         raise ValueError(f"failed to read config {resolved}: {exc}") from exc
     if not isinstance(raw, dict):
         raise ValueError(f"config {resolved} must be a JSON object")
@@ -515,7 +521,11 @@ def _strip_html_comments_preserve_lines(text: str) -> str:
 
 
 def _strip_js_comments_preserve_lines(text: str) -> str:
-    """Linear-time JS/TS comment stripper preserving newlines and string literals."""
+    """Linear-time JS/TS comment stripper preserving newlines and string literals.
+
+    Single- and double-quoted JS strings cannot span unescaped newlines, so quote state
+    resets cleanly on unescaped newlines (protecting against stray apostrophes).
+    """
     out: list[str] = []
     n = len(text)
     i = 0
@@ -564,22 +574,27 @@ def _strip_js_comments_preserve_lines(text: str) -> str:
     return "".join(out)
 
 
-def _strip_and_index_jsx(text: str) -> tuple[str, dict[int, int]]:
+def _strip_and_index_jsx(text: str) -> tuple[str, str, dict[int, int]]:
     """Linear-time JSX/TSX comment stripper + context-aware `{...}` brace matcher.
 
-    Uses an explicit nested frame stack (`code`, `jsx_elem`, `jsx_expr`, `jsx_tag`, `tag_expr`):
-    - Stores tag names on `jsx_elem` frames so closing `</div>` recovers cleanly even after an
-      unclosed inner tag like `<Popover>` (returning to `code` so subsequent comments strip cleanly).
-    - Ignores apostrophes (`Don't`, `User's`) inside `jsx_elem` text both for comment stripping
-      AND for `{...}` brace matching.
-    - Handles self-closing `<Icon />`, conditional `{cond && (<p>Don't</p>)}`, and multiline
-      quoted tag attributes without flipping quote parity.
+    Returns `(code_clean, markup_clean, brace_match)`:
+    - `code_clean`: comments stripped, JS string literals intact (for object-literal extraction).
+    - `markup_clean`: comments AND JS code/expression string literals masked (preserving newlines),
+      while JSX tag attribute strings remain intact, so `_scan_markup_tokens` never parses `<tag`
+      inside JS string literals.
+    - Uses per-scope JSX element counts (`scope_counts[-1]`) so closing-tag recovery never scans
+      across expression frame boundaries (`O(1)` skip when unmatched in current scope).
+    - Strips `//` and `/* ... */` comments inside multiline JSX opening tags and skips TSX generic
+      arrow functions (`<T,>`, `<T extends ...>`).
     """
-    out: list[str] = []
+    code_out: list[str] = []
+    markup_out: list[str] = []
     brace_match: dict[int, int] = {}
     n = len(text)
     i = 0
     in_quote: str | None = None
+    quote_in_code = False
+
     # Frame: (kind, payload)
     #   ("code", open_brace_pos_or_None)
     #   ("jsx_elem", tag_name_str)
@@ -587,21 +602,38 @@ def _strip_and_index_jsx(text: str) -> tuple[str, dict[int, int]]:
     #   ("tag_expr", open_brace_pos)
     #   ("jsx_tag", (is_close_bool, tag_name_str))
     frames: list[tuple[str, Any]] = [("code", None)]
-    active_jsx_counts: dict[str, int] = {}
+    # Scope-local tag counts for contiguous top jsx_elem frames (reset per non-jsx_elem scope)
+    scope_counts: list[dict[str, int]] = [{}]
 
     def _top() -> str:
         return frames[-1][0]
 
+    def _emit(ch_or_str: str, mask_markup: bool = False) -> None:
+        code_out.append(ch_or_str)
+        if mask_markup:
+            markup_out.append(re.sub(r"[^\n]", " ", ch_or_str) if len(ch_or_str) > 1 else ("\n" if ch_or_str == "\n" else " "))
+        else:
+            markup_out.append(ch_or_str)
+
+    def _push_scope(kind: str, payload: Any) -> None:
+        frames.append((kind, payload))
+        scope_counts.append({})
+
     def _push_jsx_elem(tag_name: str) -> None:
         frames.append(("jsx_elem", tag_name))
-        active_jsx_counts[tag_name] = active_jsx_counts.get(tag_name, 0) + 1
+        cur = scope_counts[-1]
+        cur[tag_name] = cur.get(tag_name, 0) + 1
 
     def _pop_frame() -> tuple[str, Any]:
         kind, payload = frames.pop()
         if kind == "jsx_elem":
-            active_jsx_counts[payload] = active_jsx_counts.get(payload, 1) - 1
-            if active_jsx_counts[payload] <= 0:
-                active_jsx_counts.pop(payload, None)
+            cur = scope_counts[-1]
+            cur[payload] = cur.get(payload, 1) - 1
+            if cur[payload] <= 0:
+                cur.pop(payload, None)
+        elif kind in ("code", "jsx_expr", "tag_expr"):
+            if len(scope_counts) > 1:
+                scope_counts.pop()
         return kind, payload
 
     def _prev_non_ws_char(idx: int) -> str:
@@ -619,74 +651,92 @@ def _strip_and_index_jsx(text: str) -> tuple[str, dict[int, int]]:
         ctx = _top()
 
         if in_quote is not None:
-            out.append(ch)
             if ch == "\\" and i + 1 < n:
-                out.append(text[i + 1])
+                pair = text[i : i + 2]
+                _emit(pair, mask_markup=quote_in_code)
                 i += 2
                 continue
+            _emit(ch, mask_markup=quote_in_code)
             if ch == in_quote:
                 in_quote = None
+                quote_in_code = False
             elif ch == "\n" and in_quote in ("'", '"') and ctx != "jsx_tag":
                 in_quote = None
+                quote_in_code = False
             i += 1
             continue
 
         if ctx == "jsx_elem":
             if ch == "{":
-                frames.append(("jsx_expr", i))
-                out.append(ch)
+                _push_scope("jsx_expr", i)
+                _emit(ch)
                 i += 1
                 continue
             if ch == "<":
                 nxt = text[i + 1] if i + 1 < n else ""
                 if nxt == "/":
                     frames.append(("jsx_tag", (True, _peek_tag_name(i + 2))))
-                    out.append(ch)
+                    _emit(ch)
                     i += 1
                     continue
                 if nxt.isalpha() or nxt == ">":
                     frames.append(("jsx_tag", (False, _peek_tag_name(i + 1))))
-                    out.append(ch)
+                    _emit(ch)
                     i += 1
                     continue
-            out.append(ch)
+            _emit(ch)
             i += 1
             continue
 
         if ctx == "jsx_tag":
             is_close_tag, tag_name = frames[-1][1]
+            if not is_close_tag and text.startswith("/*", i):
+                end = text.find("*/", i + 2)
+                if end == -1:
+                    blank = re.sub(r"[^\n]", " ", text[i:])
+                    _emit(blank)
+                    break
+                blank = re.sub(r"[^\n]", " ", text[i : end + 2])
+                _emit(blank)
+                i = end + 2
+                continue
+            if not is_close_tag and text.startswith("//", i):
+                prev = text[i - 1] if i > 0 else ""
+                if prev != ":":
+                    end = text.find("\n", i + 2)
+                    if end == -1:
+                        _emit(" " * (n - i))
+                        break
+                    _emit(" " * (end - i))
+                    i = end
+                    continue
             if not is_close_tag and ch in ('"', "'", "`"):
                 in_quote = ch
-                out.append(ch)
+                quote_in_code = False
+                _emit(ch)
                 i += 1
                 continue
             if not is_close_tag and ch == "{":
-                frames.append(("tag_expr", i))
-                out.append(ch)
+                _push_scope("tag_expr", i)
+                _emit(ch)
                 i += 1
                 continue
             if ch == ">":
                 self_closing = (not is_close_tag) and _prev_non_ws_char(i) == "/"
                 _pop_frame()  # pop jsx_tag
                 if is_close_tag:
-                    # Match closing tag within contiguous top jsx_elem frames (O(1) skip if tag not on stack)
-                    if active_jsx_counts.get(tag_name, 0) > 0:
-                        match_idx: int | None = None
-                        for k in range(len(frames) - 1, 0, -1):
-                            if frames[k][0] != "jsx_elem":
+                    # O(1) scope-local check: tag_name is in scope_counts[-1] iff present in top contiguous jsx_elem frames
+                    if scope_counts[-1].get(tag_name, 0) > 0:
+                        while len(frames) > 1 and frames[-1][0] == "jsx_elem":
+                            _, popped_name = _pop_frame()
+                            if popped_name == tag_name:
                                 break
-                            if frames[k][1] == tag_name:
-                                match_idx = k
-                                break
-                        if match_idx is not None:
-                            while len(frames) > match_idx:
-                                _pop_frame()
                 elif not self_closing:
                     _push_jsx_elem(tag_name)
-                out.append(ch)
+                _emit(ch)
                 i += 1
                 continue
-            out.append(ch)
+            _emit(ch)
             i += 1
             continue
 
@@ -694,9 +744,9 @@ def _strip_and_index_jsx(text: str) -> tuple[str, dict[int, int]]:
         if text.startswith("/*", i):
             end = text.find("*/", i + 2)
             if end == -1:
-                out.append(re.sub(r"[^\n]", " ", text[i:]))
+                _emit(re.sub(r"[^\n]", " ", text[i:]))
                 break
-            out.append(re.sub(r"[^\n]", " ", text[i : end + 2]))
+            _emit(re.sub(r"[^\n]", " ", text[i : end + 2]))
             i = end + 2
             continue
 
@@ -705,21 +755,22 @@ def _strip_and_index_jsx(text: str) -> tuple[str, dict[int, int]]:
             if prev != ":":
                 end = text.find("\n", i + 2)
                 if end == -1:
-                    out.append(" " * (n - i))
+                    _emit(" " * (n - i))
                     break
-                out.append(" " * (end - i))
+                _emit(" " * (end - i))
                 i = end
                 continue
 
         if ch in ('"', "'", "`"):
             in_quote = ch
-            out.append(ch)
+            quote_in_code = True
+            _emit(ch, mask_markup=True)
             i += 1
             continue
 
         if ch == "{":
-            frames.append(("code", i))
-            out.append(ch)
+            _push_scope("code", i)
+            _emit(ch)
             i += 1
             continue
 
@@ -728,22 +779,25 @@ def _strip_and_index_jsx(text: str) -> tuple[str, dict[int, int]]:
                 _, open_pos = _pop_frame()
                 if isinstance(open_pos, int):
                     brace_match[open_pos] = i
-            out.append(ch)
+            _emit(ch)
             i += 1
             continue
 
         if ch == "<":
             prev = text[i - 1] if i > 0 else " "
             nxt = text[i + 1] if i + 1 < n else ""
-            if not (prev.isalnum() or prev in ("_", "$")) and (nxt.isalpha() or nxt == ">"):
-                frames.append(("jsx_tag", (False, _peek_tag_name(i + 1))))
-            elif not (prev.isalnum() or prev in ("_", "$")) and nxt == "/" and len(frames) > 1:
-                frames.append(("jsx_tag", (True, _peek_tag_name(i + 2))))
+            if not (prev.isalnum() or prev in ("_", "$")):
+                if nxt == ">":
+                    frames.append(("jsx_tag", (False, "")))
+                elif nxt.isalpha() and not TS_GENERIC_ARROW_RE.match(text, i + 1):
+                    frames.append(("jsx_tag", (False, _peek_tag_name(i + 1))))
+                elif nxt == "/" and len(frames) > 1:
+                    frames.append(("jsx_tag", (True, _peek_tag_name(i + 2))))
 
-        out.append(ch)
+        _emit(ch)
         i += 1
 
-    return "".join(out), brace_match
+    return "".join(code_out), "".join(markup_out), brace_match
 
 
 def _find_tag_end(
@@ -752,15 +806,21 @@ def _find_tag_end(
     *,
     is_jsx: bool,
     brace_match: dict[int, int] | None = None,
+    dead_after_brace: set[int] | None = None,
 ) -> tuple[int, bool]:
-    """O(1)-amortized tag header end finder starting at `<`.
+    """Amortized linear-time tag header end finder starting at `<`.
 
-    Supports multiline quoted attributes and O(1) JSX `{...}` jumps via `brace_match`.
+    - Only enters quoted attribute mode when a quote immediately follows `=` (plus optional spaces),
+      so stray English apostrophes inside prose (`<avg on user's run`) never trap the scanner.
+    - Supports multiline quoted attributes and O(1) JSX `{...}` jumps via `brace_match`.
+    - Memoizes failed post-brace suffixes in `dead_after_brace` so no suffix is ever rescanned.
     Returns `(end_index_or_-1, hit_unclosed_quote_eof)`.
     """
     n = len(text)
     i = start + 1
     in_quote: str | None = None
+    prev_non_ws = ""
+    jumped_closes: list[int] = []
 
     while i < n:
         ch = text[i]
@@ -770,29 +830,38 @@ def _find_tag_end(
                 continue
             if ch == in_quote:
                 in_quote = None
+                prev_non_ws = ch
             i += 1
             continue
 
-        if ch in ('"', "'", "`"):
+        if ch in ('"', "'") and prev_non_ws == "=":
             in_quote = ch
             i += 1
             continue
 
         if is_jsx and ch == "{":
-            if brace_match is not None:
-                close_pos = brace_match.get(i)
-                if close_pos is None:
-                    return -1, False
-                i = close_pos + 1
-                continue
-            return -1, False
+            if brace_match is None:
+                return -1, False
+            close_pos = brace_match.get(i)
+            if close_pos is None or (dead_after_brace is not None and close_pos in dead_after_brace):
+                return -1, False
+            jumped_closes.append(close_pos)
+            prev_non_ws = "}"
+            i = close_pos + 1
+            continue
 
         if ch == ">":
             return i, False
         if ch == "<":
+            if dead_after_brace is not None and jumped_closes:
+                dead_after_brace.add(jumped_closes[-1])
             return -1, False
+        if not ch.isspace():
+            prev_non_ws = ch
         i += 1
 
+    if dead_after_brace is not None and jumped_closes:
+        dead_after_brace.add(jumped_closes[-1])
     return -1, (in_quote is not None)
 
 
@@ -812,24 +881,17 @@ def _scan_markup_tokens(
     is_jsx: bool,
     *,
     brace_match: dict[int, int] | None = None,
-) -> tuple[list[dict[str, Any]], list[tuple[int, int]]]:
+    nl_offsets: list[int] | None = None,
+) -> tuple[list[dict[str, Any]], list[tuple[int, int]], str | None]:
     """Linear-time markup tokenizer and balanced disclosure/raw-block scanner.
 
-    Guarantees O(N) time across all inputs (including malformed/hostile markup):
-    - Parses both opening and closing tags in a single left-to-right pass so `</tag>`
-      inside attribute strings is never emitted as a closing tag.
-    - Uses precomputed JSX `{...}` jump table (`brace_match`) to avoid quadratic scans
-      on unclosed `{` and safely handle `onClick={() => ...}` / `trigger={<HelpIcon />}`.
-    - Uses tag-keyed stacks + a difference array for O(E) disclosure matching & masking
-      (unclosed disclosure tags never blank to EOF).
-    - Extracts combined visible text for text-container elements even when they contain
-      inline formatting/icon child tags (e.g. `<p><strong>Note:</strong> ...</p>`).
-
-    Returns `(elements_outside_disclosure, disclosure_byte_spans)`.
+    Returns `(elements_outside_disclosure, disclosure_byte_spans, parse_error_or_None)`.
     """
     n = len(text)
     events: list[dict[str, Any]] = []
     no_close_raw: set[str] = set()
+    dead_after_brace: set[int] = set()
+    parse_error: str | None = None
     i = 0
 
     while i < n:
@@ -866,7 +928,6 @@ def _scan_markup_tokens(
 
         prev_char = text[pos - 1] if pos > 0 else " "
         if is_jsx and (prev_char.isalnum() or prev_char in ("_", "$")):
-            # TypeScript generic like `useState<Details | null>` or `useRef<Tooltip>`
             i = pos + 1
             continue
 
@@ -875,9 +936,17 @@ def _scan_markup_tokens(
             i = pos + 1
             continue
         tag = m_name.group(0)
-        tag_end, hit_quote_eof = _find_tag_end(text, pos, is_jsx=is_jsx, brace_match=brace_match)
+        tag_end, hit_quote_eof = _find_tag_end(
+            text,
+            pos,
+            is_jsx=is_jsx,
+            brace_match=brace_match,
+            dead_after_brace=dead_after_brace,
+        )
         if tag_end == -1:
             if hit_quote_eof:
+                line_no = _offset_to_line(nl_offsets, pos) if nl_offsets is not None else 1
+                parse_error = f"unterminated attribute quote near line {line_no}"
                 break
             i = pos + 1
             continue
@@ -887,7 +956,6 @@ def _scan_markup_tokens(
         attrs = raw_attrs.rstrip()[:-1] if is_self_closing else raw_attrs
         tag_lower = tag.lower()
 
-        # Skip raw <script> / <style> blocks completely (cached against repeated unclosed tags)
         if not is_self_closing and tag_lower in RAW_SKIP_TAGS:
             if tag_lower in no_close_raw:
                 i = tag_end + 1
@@ -914,17 +982,24 @@ def _scan_markup_tokens(
         )
         i = tag_end + 1
 
-    # O(E) balanced open/close matching via tag-keyed stacks
+    # O(E) balanced open/close matching via tag-keyed stacks (including self-closing disclosure components)
     num_ev = len(events)
     match_close: dict[int, int] = {}
     open_stacks: dict[str, list[int]] = {}
     disc_delta = [0] * (num_ev + 1)
     disclosure_spans: list[tuple[int, int]] = []
+    matched_disc_open: set[int] = set()
+    matched_disc_close: set[int] = set()
 
     for idx, ev in enumerate(events):
         key = ev["tag"].lower() if ev["tag"].islower() else ev["tag"]
         if ev["kind"] == "open":
-            if not ev["self_closing"]:
+            if ev["self_closing"]:
+                if ev["disclosure"]:
+                    disc_delta[idx] += 1
+                    disc_delta[idx + 1] -= 1
+                    disclosure_spans.append((ev["start"], ev["end"]))
+            else:
                 open_stacks.setdefault(key, []).append(idx)
         else:
             st = open_stacks.get(key)
@@ -937,15 +1012,15 @@ def _scan_markup_tokens(
                     disc_delta[open_idx] += 1
                     disc_delta[idx + 1] -= 1
                     disclosure_spans.append((events[open_idx]["start"], ev["end"]))
+                    matched_disc_open.add(open_idx)
+                    matched_disc_close.add(idx)
 
-    # Prefix-sum difference array for O(1) disclosure lookup per event
     in_disclosure = [False] * num_ev
     running = 0
     for idx in range(num_ev):
         running += disc_delta[idx]
         in_disclosure[idx] = running > 0
 
-    # Emit elements outside disclosure spans, including combined inline text for text containers
     elements: list[dict[str, Any]] = []
     for idx, ev in enumerate(events):
         if ev["kind"] != "open" or in_disclosure[idx]:
@@ -974,11 +1049,17 @@ def _scan_markup_tokens(
                     if not has_block_child:
                         parts: list[str] = []
                         cursor = ev["end"]
+                        gap_disc = 0
                         for k in range(idx + 1, close_idx):
-                            if not in_disclosure[k]:
+                            if gap_disc == 0:
                                 parts.append(text[cursor : events[k]["start"]])
+                            if k in matched_disc_open:
+                                gap_disc += 1
+                            elif k in matched_disc_close and gap_disc > 0:
+                                gap_disc -= 1
                             cursor = events[k]["end"]
-                        parts.append(text[cursor : close_ev["start"]])
+                        if gap_disc == 0:
+                            parts.append(text[cursor : close_ev["start"]])
                         direct_text = " ".join(p.strip() for p in parts if p.strip())
 
         elements.append(
@@ -991,7 +1072,7 @@ def _scan_markup_tokens(
             }
         )
 
-    return elements, disclosure_spans
+    return elements, disclosure_spans, parse_error
 
 
 def _mask_byte_spans_preserve_lines(text: str, spans: list[tuple[int, int]]) -> str:
@@ -1011,33 +1092,38 @@ def _mask_byte_spans_preserve_lines(text: str, spans: list[tuple[int, int]]) -> 
     return "".join(chars)
 
 
-def _extract_vue_sections(raw_text: str) -> tuple[str, str]:
+VUE_TOP_TOKEN_RE = re.compile(r"<!--|<(template|script|style)(?=[\s/>])", re.IGNORECASE)
+VUE_NESTED_TMPL_TOKEN_RE = re.compile(r"<!--|<(/?)template(?=[\s/>])", re.IGNORECASE)
+
+
+def _extract_vue_sections(raw_text: str, nl_offsets: list[int]) -> tuple[str, str, str | None]:
     """Strictly linear-time Vue SFC section extractor preserving exact line numbers.
 
-    Safely skips HTML comments (`<!-- <template> -->`), self-closing tags
-    (`<template #slot />`, `<script src="..." />`), nested `<template v-if>` blocks,
-    and unclosed sections without ever stalling or looping infinitely.
+    Uses single alternation regexes (never double-scanning comments and tags separately) and
+    handles HTML comments, self-closing tags, nested `<template>`, unclosed tags, and
+    unterminated attribute quotes without quadratic scans or infinite loops.
     """
     n = len(raw_text)
     tmpl_chars = ["\n" if ch == "\n" else " " for ch in raw_text]
     script_chars = ["\n" if ch == "\n" else " " for ch in raw_text]
-    top_tag_re = re.compile(r"<(template|script|style)(?=[\s/>])", re.IGNORECASE)
-    nested_tmpl_re = re.compile(r"<(/?)template(?=[\s/>])", re.IGNORECASE)
+    parse_error: str | None = None
 
     pos = 0
     while pos < n:
-        c_pos = raw_text.find("<!--", pos)
-        m = top_tag_re.search(raw_text, pos)
-        if c_pos != -1 and (m is None or c_pos < m.start()):
-            c_end = raw_text.find("-->", c_pos + 4)
-            pos = (c_end + 3) if c_end != -1 else n
-            continue
+        m = VUE_TOP_TOKEN_RE.search(raw_text, pos)
         if m is None:
             break
+        if m.group(0) == "<!--":
+            c_end = raw_text.find("-->", m.end())
+            pos = (c_end + 3) if c_end != -1 else n
+            continue
 
         kind = m.group(1).lower()
-        tag_end, _ = _find_tag_end(raw_text, m.start(), is_jsx=False)
+        tag_end, hit_quote_eof = _find_tag_end(raw_text, m.start(), is_jsx=False)
         if tag_end == -1:
+            if hit_quote_eof:
+                parse_error = f"unterminated attribute quote near line {_offset_to_line(nl_offsets, m.start())}"
+                break
             pos = m.end()
             continue
 
@@ -1053,16 +1139,15 @@ def _extract_vue_sections(raw_text: str) -> tuple[str, str]:
             body_end = n
             next_pos = n
             while cur < n and depth > 0:
-                ic = raw_text.find("<!--", cur)
-                tm = nested_tmpl_re.search(raw_text, cur)
-                if ic != -1 and (tm is None or ic < tm.start()):
-                    ic_end = raw_text.find("-->", ic + 4)
-                    cur = (ic_end + 3) if ic_end != -1 else n
-                    continue
+                tm = VUE_NESTED_TMPL_TOKEN_RE.search(raw_text, cur)
                 if tm is None:
                     body_end = n
                     next_pos = n
                     break
+                if tm.group(0) == "<!--":
+                    ic_end = raw_text.find("-->", tm.end())
+                    cur = (ic_end + 3) if ic_end != -1 else n
+                    continue
                 if tm.group(1) == "/":
                     close_gt = raw_text.find(">", tm.end())
                     if close_gt == -1:
@@ -1076,8 +1161,15 @@ def _extract_vue_sections(raw_text: str) -> tuple[str, str]:
                         next_pos = close_gt + 1
                         break
                 else:
-                    sub_end, _ = _find_tag_end(raw_text, tm.start(), is_jsx=False)
+                    sub_end, sub_quote_eof = _find_tag_end(raw_text, tm.start(), is_jsx=False)
                     if sub_end == -1:
+                        if sub_quote_eof:
+                            parse_error = (
+                                f"unterminated attribute quote near line {_offset_to_line(nl_offsets, tm.start())}"
+                            )
+                            body_end = tm.start()
+                            next_pos = n
+                            break
                         cur = tm.end()
                         continue
                     sub_attrs = raw_text[tm.end() : sub_end]
@@ -1096,7 +1188,7 @@ def _extract_vue_sections(raw_text: str) -> tuple[str, str]:
                 for k in range(body_start, body_end):
                     script_chars[k] = raw_text[k]
 
-    return "".join(tmpl_chars), "".join(script_chars)
+    return "".join(tmpl_chars), "".join(script_chars), parse_error
 
 
 def _decode_js_string(raw_inner: str) -> str:
@@ -1110,17 +1202,16 @@ def _decode_js_string(raw_inner: str) -> str:
     )
 
 
-def _extract_js_object_strings(code_text: str, nl_offsets: list[int]) -> list[tuple[str, str, int]]:
+def _extract_js_object_strings(code_text: str, nl_offsets: list[int]) -> tuple[list[tuple[str, str, int]], str | None]:
     """Linear-time, bounded-memory JS/TS object-literal string extractor preserving dotted key paths.
 
     - Preserves parent prefixes across nested objects AND arrays (`faq: [{ answer: "..." }]` -> `faq[0].answer`).
-    - Caches path prefixes on the container stack and caps depth at `MAX_JS_OBJECT_DEPTH` to prevent
-      quadratic memory blowup on hostile deeply nested inputs.
+    - Caches path prefixes on the container stack and aborts fail-closed if nesting exceeds
+      `MAX_JS_OBJECT_DEPTH` (64), matching JSON depth enforcement.
     """
     n = len(code_text)
     i = 0
     results: list[tuple[str, str, int]] = []
-    # Stack entries: (kind: "obj"|"arr", cached_prefix: str, array_index: int)
     containers: list[list[Any]] = []
     pending_key: str | None = None
     expecting_value = False
@@ -1170,7 +1261,7 @@ def _extract_js_object_strings(code_text: str, nl_offsets: list[int]) -> list[tu
                 after += 1
 
             if expecting_value and pending_key is not None:
-                if not has_template_expr and len(containers) <= MAX_JS_OBJECT_DEPTH:
+                if not has_template_expr:
                     val = _decode_js_string(raw_val)
                     full_key = _join_prefix(_current_prefix(), pending_key)
                     results.append((full_key, val, _offset_to_line(nl_offsets, str_start)))
@@ -1179,12 +1270,11 @@ def _extract_js_object_strings(code_text: str, nl_offsets: list[int]) -> list[tu
                 i = j + 1
                 continue
 
-            # Bare string element inside an object property array (e.g. `notices: ["Higher is better"]`)
             if containers and containers[-1][0] == "arr" and not (after < n and code_text[after] == ":"):
                 arr_frame = containers[-1]
                 arr_idx = arr_frame[2]
                 arr_frame[2] = arr_idx + 1
-                if not has_template_expr and arr_frame[1] and len(containers) <= MAX_JS_OBJECT_DEPTH:
+                if not has_template_expr and arr_frame[1]:
                     val = _decode_js_string(raw_val)
                     full_key = f"{arr_frame[1]}[{arr_idx}]"[:MAX_KEY_PATH_LEN]
                     results.append((full_key, val, _offset_to_line(nl_offsets, str_start)))
@@ -1203,6 +1293,8 @@ def _extract_js_object_strings(code_text: str, nl_offsets: list[int]) -> list[tu
             continue
 
         if ch == "{":
+            if len(containers) >= MAX_JS_OBJECT_DEPTH:
+                return [], f"JS/TS object nesting exceeds max depth {MAX_JS_OBJECT_DEPTH}"
             base = _current_prefix()
             if expecting_value and pending_key is not None:
                 next_prefix = _join_prefix(base, pending_key)
@@ -1220,6 +1312,8 @@ def _extract_js_object_strings(code_text: str, nl_offsets: list[int]) -> list[tu
             continue
 
         if ch == "[":
+            if len(containers) >= MAX_JS_OBJECT_DEPTH:
+                return [], f"JS/TS object nesting exceeds max depth {MAX_JS_OBJECT_DEPTH}"
             base = _current_prefix()
             if expecting_value and pending_key is not None:
                 next_prefix = _join_prefix(base, pending_key)
@@ -1273,7 +1367,7 @@ def _extract_js_object_strings(code_text: str, nl_offsets: list[int]) -> list[tu
         expecting_value = False
         i += 1
 
-    return results
+    return results, None
 
 
 def _normalize_whitespace(raw: str) -> str:
@@ -1448,12 +1542,8 @@ class _JsonDepthExceeded(Exception):
     pass
 
 
-def _reject_json_constant(val: str) -> Any:
-    raise ValueError(f"non-standard JSON constant `{val}`")
-
-
 def _extract_json_strings_with_lines(raw_text: str) -> tuple[list[tuple[str, str, int]], str | None]:
-    """Single-pass O(N) strict RFC-8259 JSON string extractor with exact line numbers and hard depth abort."""
+    """Single-pass O(N) strict RFC-8259 JSON string extractor with bounded key paths and hard depth abort."""
     try:
         parsed = json.loads(raw_text, parse_constant=_reject_json_constant)
     except (json.JSONDecodeError, ValueError, RecursionError) as exc:
@@ -1504,10 +1594,12 @@ def _extract_json_strings_with_lines(raw_text: str) -> tuple[list[tuple[str, str
                 if pos < total and tokens[pos][1] == ":":
                     pos += 1
                 child_skip = skip_subtree or (k in SKIP_CONTAINER_KEYS)
-                if depth == 0 and has_meta_strings_envelope and k == "strings":
+                if child_skip:
+                    child_prefix = ""
+                elif depth == 0 and has_meta_strings_envelope and k == "strings":
                     child_prefix = ""
                 else:
-                    child_prefix = f"{prefix}.{k}" if prefix else k
+                    child_prefix = (f"{prefix}.{k}" if prefix else k)[:MAX_KEY_PATH_LEN]
                 _parse_value(child_prefix, k, depth + 1, child_skip)
                 if pos < total and tokens[pos][1] == ",":
                     pos += 1
@@ -1519,7 +1611,7 @@ def _extract_json_strings_with_lines(raw_text: str) -> tuple[list[tuple[str, str
                 if tokens[pos][0] == "punct" and tokens[pos][1] == "]":
                     pos += 1
                     return
-                child_prefix = f"{prefix}[{idx}]"
+                child_prefix = "" if skip_subtree else f"{prefix}[{idx}]"[:MAX_KEY_PATH_LEN]
                 _parse_value(child_prefix, str(idx), depth + 1, skip_subtree)
                 idx += 1
                 if pos < total and tokens[pos][1] == ",":
@@ -1608,32 +1700,54 @@ def _scan_template_and_code_file(
     narration_patterns: list[tuple[str, re.Pattern[str], str]],
     chrome_patterns: list[tuple[str, re.Pattern[str], str]],
     microcopy_patterns: list[tuple[str, re.Pattern[str], str]],
-) -> None:
+) -> str | None:
     ignored_lines = _extract_inline_ignored_lines(raw_text)
     nl_offsets = _newline_offsets(raw_text)
 
     markup_text: str | None = None
     code_text: str | None = None
     jsx_braces: dict[int, int] | None = None
+    parse_error: str | None = None
     is_jsx = ext in JSX_EXTS
 
     if ext in {".html", ".htm"}:
         markup_text = _strip_html_comments_preserve_lines(raw_text)
     elif ext == ".vue":
-        tmpl_raw, script_raw = _extract_vue_sections(raw_text)
+        tmpl_raw, script_raw, vue_err = _extract_vue_sections(raw_text, nl_offsets)
+        if vue_err is not None:
+            parse_error = vue_err
         markup_text = _strip_html_comments_preserve_lines(tmpl_raw)
         code_text = _strip_js_comments_preserve_lines(script_raw)
     elif ext in JSX_EXTS:
-        cleaned, jsx_braces = _strip_and_index_jsx(raw_text)
-        markup_text = cleaned
-        code_text = cleaned
+        code_clean, markup_clean, jsx_braces = _strip_and_index_jsx(raw_text)
+        markup_text = markup_clean
+        code_text = code_clean
     elif ext in CODE_EXTS:
         code_text = _strip_js_comments_preserve_lines(raw_text)
 
     disclosure_spans: list[tuple[int, int]] = []
     if markup_text is not None:
         markup_lines = markup_text.splitlines()
-        elements, disclosure_spans = _scan_markup_tokens(markup_text, is_jsx=is_jsx, brace_match=jsx_braces)
+        tab_window_cache: dict[int, bool] = {}
+
+        def _has_tabs_below(end_line: int) -> bool:
+            cached = tab_window_cache.get(end_line)
+            if cached is not None:
+                return cached
+            window = "\n".join(markup_lines[end_line : min(len(markup_lines), end_line + 8)])
+            hit = bool(TAB_CONTROL_RE.search(window) or window.lower().count("<button") >= 2)
+            tab_window_cache[end_line] = hit
+            return hit
+
+        elements, disclosure_spans, markup_err = _scan_markup_tokens(
+            markup_text,
+            is_jsx=is_jsx,
+            brace_match=jsx_braces,
+            nl_offsets=nl_offsets,
+        )
+        if markup_err is not None and parse_error is None:
+            parse_error = markup_err
+
         for elem in elements:
             tag = elem["tag"]
             attrs = elem["attrs"]
@@ -1686,8 +1800,7 @@ def _scan_template_and_code_file(
 
                 if SUBTITLE_CLASS_RE.search(cls):
                     end_line = _offset_to_line(nl_offsets, elem["end"])
-                    window = "\n".join(markup_lines[end_line : min(len(markup_lines), end_line + 8)])
-                    if TAB_CONTROL_RE.search(window) or window.lower().count("<button") >= 2:
+                    if _has_tabs_below(end_line):
                         _record_finding(
                             buckets,
                             seen,
@@ -1722,8 +1835,7 @@ def _scan_template_and_code_file(
                 )
                 if attr_line not in ignored_lines and attr_name.lower() in {"subtitle", "description"} and val.strip():
                     end_line = _offset_to_line(nl_offsets, elem["end"])
-                    window = "\n".join(markup_lines[end_line : min(len(markup_lines), end_line + 8)])
-                    if TAB_CONTROL_RE.search(window) or window.lower().count("<button") >= 2:
+                    if _has_tabs_below(end_line):
                         _record_finding(
                             buckets,
                             seen,
@@ -1738,7 +1850,10 @@ def _scan_template_and_code_file(
     if code_text is not None:
         if is_jsx and disclosure_spans:
             code_text = _mask_byte_spans_preserve_lines(code_text, disclosure_spans)
-        for full_key, val, line in _extract_js_object_strings(code_text, nl_offsets):
+        js_items, js_err = _extract_js_object_strings(code_text, nl_offsets)
+        if js_err is not None and parse_error is None:
+            parse_error = js_err
+        for full_key, val, line in js_items:
             leaf_key = full_key.rsplit(".", 1)[-1].split("[", 1)[0]
             if _is_exempt_key(full_key, exempt_key_res, allowlist_keys):
                 continue
@@ -1763,22 +1878,52 @@ def _scan_template_and_code_file(
                 key=full_key,
             )
 
+    return parse_error
 
-def _walk_source_files(root: Path, base_for_rel: Path, walk_errors: list[dict[str, str]], prefix: str = "") -> list[Path]:
-    """Prune IGNORED_DIRS before descending and record any directory permission/read errors."""
+
+def _walk_source_files(
+    root: Path,
+    base_for_rel: Path,
+    excludes: list[str],
+    walk_errors: list[dict[str, str]],
+    prefix: str = "",
+) -> list[Path]:
+    """Prune IGNORED_DIRS and excluded directories before descending; record remaining read errors."""
     results: list[Path] = []
+
+    def _rel_for(path: Path) -> str:
+        if path.is_relative_to(base_for_rel):
+            return _normalize_rel_path(path.relative_to(base_for_rel).as_posix()) or "."
+        if path.is_relative_to(root):
+            sub = path.relative_to(root).as_posix()
+            if sub == ".":
+                return _normalize_rel_path(prefix or root.name)
+            return _normalize_rel_path(f"{prefix}/{sub}" if prefix else sub)
+        return _normalize_rel_path(prefix or str(path))
+
+    def _is_dir_excluded(dir_rel: str) -> bool:
+        if dir_rel == ".":
+            return False
+        return _matches_any_glob(dir_rel, excludes) or _matches_any_glob(f"{dir_rel}/", excludes)
 
     def _on_error(exc: OSError) -> None:
         raw_path = Path(exc.filename) if exc.filename else root
-        if raw_path.is_relative_to(base_for_rel):
-            rel = _normalize_rel_path(raw_path.relative_to(base_for_rel).as_posix()) or "."
-        else:
-            rel = _normalize_rel_path(prefix or str(raw_path))
+        rel = _rel_for(raw_path)
+        if _is_dir_excluded(rel):
+            return
         walk_errors.append({"file": rel, "error": str(exc)})
 
     for dirpath, dirnames, filenames in os.walk(root, onerror=_on_error):
-        dirnames[:] = sorted(d for d in dirnames if d not in IGNORED_DIRS)
         dp = Path(dirpath)
+        kept_dirs: list[str] = []
+        for d in sorted(dirnames):
+            if d in IGNORED_DIRS:
+                continue
+            d_rel = _rel_for(dp / d)
+            if _is_dir_excluded(d_rel):
+                continue
+            kept_dirs.append(d)
+        dirnames[:] = kept_dirs
         for fname in sorted(filenames):
             results.append(dp / fname)
     return results
@@ -1811,7 +1956,7 @@ def _iter_target_files(
                 found[root.resolve()] = rel
             return
 
-        for path in _walk_source_files(root, base_for_rel, walk_errors, prefix=prefix):
+        for path in _walk_source_files(root, base_for_rel, excludes, walk_errors, prefix=prefix):
             ext = path.suffix.lower()
             if ext not in SOURCE_EXTS:
                 continue
@@ -1833,7 +1978,6 @@ def _iter_target_files(
             found[path.resolve()] = rel_posix
 
     _collect(src_root, src_root)
-    # Sort extra --i18n paths deterministically so CLI order never swaps collision prefixes
     resolved_extras = sorted((p.resolve() for p in extra_i18n), key=lambda x: str(x))
     for idx, p in enumerate(resolved_extras, start=1):
         if not p.exists():
@@ -1921,7 +2065,7 @@ def scan_source(
             if err is not None:
                 unreadable_files.append({"file": rel, "error": err})
         else:
-            _scan_template_and_code_file(
+            err = _scan_template_and_code_file(
                 rel,
                 ext,
                 raw_text,
@@ -1935,6 +2079,8 @@ def scan_source(
                 chrome_patterns,
                 microcopy_patterns,
             )
+            if err is not None:
+                unreadable_files.append({"file": rel, "error": err})
 
     unique_files_by_bucket = {k: sorted({item["file"] for item in v}) for k, v in buckets.items()}
     return {
@@ -1961,8 +2107,8 @@ def _load_ledger(run_dir: Path) -> dict[str, Any]:
     if not lp.is_file():
         raise FileNotFoundError(f"ledger not found: {lp} (run `init` first)")
     try:
-        data = json.loads(lp.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
+        data = json.loads(lp.read_text(encoding="utf-8"), parse_constant=_reject_json_constant)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError) as exc:
         raise ValueError(f"corrupt ledger JSON at {lp}: {exc}") from exc
     if not isinstance(data, dict) or not isinstance(data.get("files"), dict):
         raise ValueError(f"invalid ledger structure at {lp}: expected JSON object with 'files' map")
@@ -2277,8 +2423,6 @@ def cmd_check(args: argparse.Namespace) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
-    # Enforce strict scope parity with `init` while allowing a newly created Stage 4 project config
-    # when `init` ran before `.ui-copy-restraint.json` existed (config=None -> new config).
     scope_mismatches: list[str] = []
     if report["src"] != ledger["src"]:
         scope_mismatches.append(f"--src ({report['src']} != ledger {ledger['src']})")
