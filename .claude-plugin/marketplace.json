@@ -44,6 +44,15 @@
       ]
     },
     {
+      "name": "ui-copy-restraint",
+      "description": "Systemic UI copy-restraint workflow and deterministic EN/ZH linter/ledger CLI for dashboards, leaderboards, and SaaS pages: delete redundant copy slots first, enforce 3 countable hard red lines with `?` popover relocation, synchronize multi-locale i18n keys, and lock in permanent AGENTS.md rules + CI linting (v1.0; CLI covered by unit and malformed-input tests, blind evals not run yet).",
+      "source": "./",
+      "strict": false,
+      "skills": [
+        "./skills/ui-copy-restraint"
+      ]
+    },
+    {
       "name": "git-tidy",
       "description": "The /git-tidy command: clean up finished worktrees and branches with git tidy, deleting only what cannot lose work; recognises squash and rebase merges (v1; checked on 12 built scenarios). The git tidy command itself comes from install.sh.",
       "source": "./",
