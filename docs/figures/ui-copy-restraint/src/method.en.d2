@@ -1,0 +1,39 @@
+# fig: {"content":"flow","style":"d2-neutral","surface":"repo-doc","candidates":["d2-neutral","d2-sketch","im-marker"],"why":"English dual-mode method diagram for ui-copy-restraint README"}
+direction: down
+
+rules: "Extendable Data Layer: references/rules-and-patterns.md + .ui-copy-restraint.json\nBilingual EN/ZH bloat patterns, dual CJK/Latin budgets (42 / 110),\nprotected negative controls (Lower is better, ? popovers, editorial pages)" { class: store }
+
+s1: "Stage 1: Mode Disambiguation, Surface Boundary & Branch Hygiene\nAsk upfront if unclear: Strip Existing UI (strip) vs. Install Guardrails (guard)\nSeparate restrained UI surfaces from exempt editorial/report pages (Gate 1)" { class: decision }
+
+s2: "Stage 2: Deterministic Baseline Scan & Ledger Setup (Gate 2)" {
+  class: lane
+
+  strip_scan: "Mode A — Strip Existing UI (Before PNG + scan + init)\nCapture 1440x900 Before baseline; scan 5 buckets across JSX/HTML/Vue + i18n\nLock tracked files into outside-repo ledger.json" { class: core }
+
+  guard_scan: "Mode B — Install Guardrails (scan baseline)\nMeasure existing copy debt across 5 buckets\nIdentify editorial excludes or allowlists needed before CI enforcement" { class: new }
+}
+
+s3: "Stage 3: 3-Layer Structural Remediation — Strip Mode Only (Gate 3)" {
+  class: lane
+
+  l1: "Layer 1: Delete Copy Slots (Highest Leverage)\nRemove eyebrow pills, subtitles above tabs, obvious headers & Higher-is-better\nRelocate essential formulas/caveats into ? popovers or Methodology page" { class: changed }
+
+  l2: "Layer 2: Enforce 3 Hard Red Lines\n1) Zero UI narration  2) Deletion test -> delete DOM, never shrink to gray\n3) Zero 2+ line disclaimers on non-editorial surfaces" { class: box }
+
+  l3: "Layer 3: Microcopy Craft, Multi-Locale Sync & Ledger Burn-Down\nAction-only buttons, terse empty states, drop trailing periods\nSync all locales verbatim; mark every file done or exempt with reason" { class: box }
+
+  l1 -> l2
+  l2 -> l3
+}
+
+s4: "Stage 4: Permanent Anti-Relapse Lock-In & Completion Gate (Gate 4)\ninit-config (.ui-copy-restraint.json) + snippet (AGENTS.md / CLAUDE.md)\nWire lint into CI/verify; ui_copy_restraint.py check/lint exits 0 + project tests pass" { class: changed }
+
+s5: "Stage 5: Before/After Visual Verification — Strip Mode Only (Gate 5)\nMain agent directly inspects desktop (1440x900) & mobile (390x844) PNGs\nVerify clean spacing, working ? popovers, zero missing i18n keys & zero console errors" { class: new }
+
+rules -> s1: "Read dynamically"
+s1 -> s2 { class: hero }
+s2.strip_scan -> s3: "strip mode ledger.json" { class: hero }
+s2.guard_scan -> s4: "guard mode skips Stage 3"
+s3 -> s4: "Zero pending ledger items" { class: hero }
+s4 -> s5: "check exits 0" { class: hero }
+s5 -> s3: "Fix spacing or missing keys"

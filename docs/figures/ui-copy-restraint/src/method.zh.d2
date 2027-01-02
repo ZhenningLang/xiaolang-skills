@@ -1,0 +1,39 @@
+# fig: {"content":"flow","style":"d2-neutral","surface":"repo-doc","candidates":["d2-neutral","d2-sketch","im-marker"],"why":"Chinese dual-mode method diagram for ui-copy-restraint README"}
+direction: down
+
+rules: "独立数据层：references/rules-and-patterns.md + .ui-copy-restraint.json\n中英文高频废话模式、双语字数预算（中文 42 字 / 英文 110 字符）\n保护负样本：越低越好 / Lower is better、? 气泡与文章/报告页面" { class: store }
+
+s1: "Stage 1：模式分流、表面边界与分支卫生\n意图不明确先问用户：存量清理（strip）或项目防线（guard）\n切分受管界面与豁免文章/报告页，检查当前 git 分支（Gate 1）" { class: decision }
+
+s2: "Stage 2：确定性基线扫描与建账（Gate 2）" {
+  class: lane
+
+  strip_scan: "模式 A — 存量清理（Before 截图 + scan + init）\n先截 1440x900 改前基线；扫前端模板与多语言文件 5 类桶\n受管文件写入仓库外 ledger.json 建账" { class: core }
+
+  guard_scan: "模式 B — 项目防线（基线扫描）\n摸底现有 5 类桶存量命中\n识别接入 CI 前需要的文章排除路径与白名单" { class: new }
+}
+
+s3: "Stage 3：三层结构化清理 — 仅 strip 模式（Gate 3）" {
+  class: lane
+
+  l1: "第一层：从组件删文案槽位（最高杠杆）\n删装饰胶囊、紧贴标签页的副标题、多余列表头与「越高越好」\n必须保留的公式或口径收进标题旁 ? 气泡或方法页" { class: changed }
+
+  l2: "第二层：执行三条可数硬红线\n1) 禁止复述界面  2) 删掉仍看得懂就删整个 DOM，不留灰字\n3) 非文章页禁止出现两行以上的口径/免责说明" { class: box }
+
+  l3: "第三层：短文案压缩、全语种同步与账本清零\n去指代、按钮只留动作、中性空状态、去末尾句号\n同步清理所有语种键；逐文件标记 done 或带理由 exempt" { class: box }
+
+  l1 -> l2
+  l2 -> l3
+}
+
+s4: "Stage 4：永久防回潮固化与机检门禁（Gate 4）\ninit-config 生成项目配置 + snippet 写入 AGENTS.md / CLAUDE.md\n将 lint 接入验证或 CI；check / lint 退出码 0 且项目自测全绿" { class: changed }
+
+s5: "Stage 5：改前/改后实拍目检 — 仅 strip 模式（Gate 5）\n主 Agent 亲自核验桌面端（1440x900）与移动端（390x844）截图\n确认删槽后留白整齐、? 气泡可用、无缺失多语言键与控制台报错" { class: new }
+
+rules -> s1: "动态读取"
+s1 -> s2 { class: hero }
+s2.strip_scan -> s3: "strip 模式建账就绪" { class: hero }
+s2.guard_scan -> s4: "guard 模式直入防线安装"
+s3 -> s4: "账本待办清零" { class: hero }
+s4 -> s5: "check 退出码 0" { class: hero }
+s5 -> s3: "发现排版或漏键回修"

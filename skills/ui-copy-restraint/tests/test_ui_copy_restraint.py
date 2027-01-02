@@ -521,6 +521,47 @@ class UiCopyRestraintSlice3Test(unittest.TestCase):
         self.assertEqual(data["counts"]["copy_slot_bloat"], 1)
         self.assertEqual(data["findings"]["copy_slot_bloat"][0]["rule"], "subtitle-above-tabs")
 
+    def test_skill_md_frontmatter_and_repo_registrations_valid(self):
+        skill_md = SKILL_DIR / "SKILL.md"
+        text = skill_md.read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("---\n"), "SKILL.md must begin with YAML frontmatter")
+        end_idx = text.find("\n---\n", 4)
+        self.assertGreater(end_idx, 0)
+        fm_raw = text[4:end_idx]
+
+        # Ensure only open Agent Skills fields are present
+        top_keys = [
+            line.split(":", 1)[0].strip()
+            for line in fm_raw.splitlines()
+            if line and not line[0].isspace() and ":" in line
+        ]
+        self.assertEqual(set(top_keys), {"name", "description", "license", "metadata"})
+        self.assertIn("name: ui-copy-restraint", fm_raw)
+        self.assertIn("license: MIT", fm_raw)
+        self.assertIn('version: "1.0"', fm_raw)
+
+        # Check description length <= 1024 (open Agent Skills specification limit)
+        import re as _re
+
+        m_desc = _re.search(r'^description:\s*"(.*)"$', fm_raw, _re.MULTILINE)
+        self.assertIsNotNone(m_desc)
+        self.assertLessEqual(len(m_desc.group(1)), 1024)
+
+        # Verify figures and READMEs exist
+        repo_root = SKILL_DIR.parents[1]
+        for rel in (
+            "skills/ui-copy-restraint/README.md",
+            "skills/ui-copy-restraint/README.zh.md",
+            "skills/ui-copy-restraint/references/rules-and-patterns.md",
+            "skills/ui-copy-restraint/references/restraint-playbook.md",
+            "docs/figures/ui-copy-restraint/README.md",
+            "docs/figures/ui-copy-restraint/src/method.en.d2",
+            "docs/figures/ui-copy-restraint/src/method.zh.d2",
+            "docs/figures/ui-copy-restraint/method.en.png",
+            "docs/figures/ui-copy-restraint/method.zh.png",
+        ):
+            self.assertTrue((repo_root / rel).is_file(), f"missing expected file: {rel}")
+
 
 if __name__ == "__main__":
     unittest.main()
