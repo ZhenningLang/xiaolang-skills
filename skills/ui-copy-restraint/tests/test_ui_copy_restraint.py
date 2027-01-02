@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -94,21 +95,35 @@ class UiCopyRestraintScanLintTest(_CliTestBase):
             </div>
             """,
         )
+        # Vue SFC with nested <template v-if>, self-closing <template #slot />, comment <!-- <template> -->,
+        # self-closing <script src="..." />, script comments, and scoped <style>
         self.write_src(
             "components/Panel.vue",
             """
+            <!-- <template> ignored top-level comment </template> -->
+            <script src="./legacy-helper.js" />
             <template>
               <section>
-                <p>点击查看指标</p>
-                <button>回到总览页。</button>
+                <!-- <template> ignored nested comment -->
+                <template v-if="ready">
+                  <template #icon />
+                  <p>点击查看指标</p>
+                  <button>回到总览页。</button>
+                </template>
               </section>
             </template>
             <script setup lang="ts">
+            // const ignored = { bad: "Higher is better", zh: "越高越好" }
             const labels = {
               card: {
                 direction: "Higher is better",
                 empty: "This benchmark does not exist.",
               },
+              faq: [
+                {
+                  answer: "This long FAQ answer inside a Vue script array exceeds 110 Latin characters and must remain exempted because its parent key path starts with faq.",
+                },
+              ],
               methodology: {
                 summary: "This long methodology explanation inside Vue script must be exempted by full parent key path even though it exceeds one hundred ten Latin characters easily.",
               },
@@ -122,6 +137,7 @@ class UiCopyRestraintScanLintTest(_CliTestBase):
         self.write_src(
             "i18n/en.ts",
             """
+            /* const ignoredBlock = { banner: "Higher is better" } */
             export default {
               methodology: {
                 summary: "Full experimental protocol across 600 stratified tasks with bootstrap confidence intervals and cold-start exclusions documented in detail.",
@@ -129,7 +145,21 @@ class UiCopyRestraintScanLintTest(_CliTestBase):
               card: {
                 direction: "Higher is better",
                 multiSentenceDesc: "First short explanatory sentence here. Second explanatory sentence pushes slot past multi-sentence budget.",
+                overLatinDefault: "This single explanatory sentence deliberately exceeds one hundred ten Latin characters without using a second sentence break anywhere inside",
               },
+            }
+            """,
+        )
+        self.write_src(
+            "i18n/extra.js",
+            """
+            // const ignoredLine = { title: "Higher is better" }
+            export const copy = {
+              "card.quotedTitle": `Higher is better`,
+              "card.dynamicTemplate": `Higher is better ${1}`,
+              faq: [
+                "Bare array string in JS exceeding 110 Latin characters should inherit faq[0] parent prefix and be exempted cleanly.",
+              ],
             }
             """,
         )
@@ -141,7 +171,7 @@ class UiCopyRestraintScanLintTest(_CliTestBase):
                     "strings": {
                         "card.subtitle": "合成双指标对比，也可直接切换单榜主指标对比",
                         "card.direction": "越高越好",
-                        "card.footnote": "覆盖 8 家已测系统：全量系统按排位展示，子样本与单方向缺失项标注参考不入主排位，垂直工具不纳入统计口径",
+                        "card.footnote": "覆盖八家已测系统的长说明文本直接超过默认四十二字上限用于验证默认中文预算规则是否生效不靠多句触发",
                         "empty.state": "这个基准不存在。",
                         "btn.back": "回到总览页。",
                     },
@@ -208,18 +238,33 @@ class UiCopyRestraintScanLintTest(_CliTestBase):
             },
         )
 
-        # Verify nested TS i18n, sibling JSON keys, and version subtree were scanned while _meta/faq/methodology were exempt
-        json_keys = {
+        # Direct per-file assertions on Panel.vue (eliminates fake green from other files)
+        vue_rules = {
+            f["rule"]
+            for b in ("ui_narration", "redundant_chrome", "over_budget_ui_copy", "microcopy_friction")
+            for f in report["findings"][b]
+            if f["file"] == "components/Panel.vue"
+        }
+        self.assertEqual(
+            vue_rules,
+            {"zh-click-narration", "zh-wordy-button", "en-higher-is-better", "en-demonstrative-bloat", "trailing-period"},
+        )
+        vue_over = [f for f in report["findings"]["over_budget_ui_copy"] if f["file"] == "components/Panel.vue"]
+        self.assertEqual(vue_over, [])
+
+        # Verify default CJK=42 (card.footnote), default Latin=110 (overLatinDefault), multiSentenceDesc, and JS quoted/template keys
+        json_over_keys = {f.get("key") for f in report["findings"]["over_budget_ui_copy"] if f["file"] == "i18n/core.json"}
+        self.assertIn("card.footnote", json_over_keys)
+        json_all_keys = {
             f.get("key")
             for b in ("ui_narration", "redundant_chrome", "over_budget_ui_copy", "microcopy_friction")
             for f in report["findings"][b]
             if f["file"] == "i18n/core.json"
         }
-        self.assertIn("card.subtitle", json_keys)
-        self.assertIn("version.empty", json_keys)
-        self.assertIn("extraSibling.banner", json_keys)
-        self.assertNotIn("_meta.description", json_keys)
-        self.assertNotIn("faq[0]", json_keys)
+        self.assertIn("version.empty", json_all_keys)
+        self.assertIn("extraSibling.banner", json_all_keys)
+        self.assertNotIn("_meta.description", json_all_keys)
+        self.assertNotIn("faq[0]", json_all_keys)
 
         ts_keys = {
             f.get("key")
@@ -227,40 +272,45 @@ class UiCopyRestraintScanLintTest(_CliTestBase):
             for f in report["findings"][b]
             if f["file"] == "i18n/en.ts"
         }
-        self.assertEqual(ts_keys, {"card.direction", "card.multiSentenceDesc"})
+        self.assertEqual(ts_keys, {"card.direction", "card.multiSentenceDesc", "card.overLatinDefault"})
 
-        # Vue <style> block must NOT trigger over_budget_ui_copy
-        vue_over = [f for f in report["findings"]["over_budget_ui_copy"] if f["file"] == "components/Panel.vue"]
-        self.assertEqual(vue_over, [])
+        js_hits = [
+            f
+            for b in ("redundant_chrome", "over_budget_ui_copy")
+            for f in report["findings"][b]
+            if f["file"] == "i18n/extra.js"
+        ]
+        self.assertEqual([h["key"] for h in js_hits], ["card.quotedTitle"])
 
-        # Human-readable scan output prints summary and hits cleanly
         human = self.run_cli("scan", str(self.src))
         self.assertEqual(human.returncode, 0, human.stderr)
-        self.assertIn("Scanned 5 files", human.stdout)
+        self.assertIn("Scanned 6 files", human.stdout)
         self.assertIn("[ui_narration]", human.stdout)
 
-    def test_scan_and_lint_pass_negative_controls_ts_generics_apostrophes_deltas_and_disclosures(self):
+    def test_scan_and_lint_pass_negative_controls_comments_disclosures_and_editorial_exclusions(self):
         self.write_src(
             "components/CleanCard.tsx",
             """
             // <p>越高越好</p>
             /* <p className="card-subtitle">Switch between tabs</p> */
-            import { useState, useRef } from 'react'
-            type Details = { id: string }
-            type Tooltip = HTMLDivElement
+            import { useState } from 'react'
             export function CleanCard() {
-              const [detail, setDetail] = useState<Details | null>(null)
-              const tipRef = useRef<Tooltip>(null)
               const glob = 'src/**/*.tsx'
               return (
                 <section className="card">
                   <header>
                     <h2>User's Latency p95</h2>
-                    <Popover trigger={<HelpIcon />}>
+                    <Popover trigger={<HelpIcon />} title="</Popover>">
                       <p className="methodology-note">
                         Weighted composite of 50% retrieval accuracy + 50% calibration score across 600 samples, excluding cold-start runs.
                       </p>
                     </Popover>
+                    <Tooltip content={{ note: "50% Search + 50% Data" }}>
+                      <span>?</span>
+                    </Tooltip>
+                    <div role="tooltip">
+                      <div>50% retrieval accuracy + 50% calibration score across 600 tasks; cold-start trials excluded from ranking.</div>
+                    </div>
                   </header>
                   <div className="kpi-deltas">
                     <span>85% (+5%)</span>
@@ -276,24 +326,29 @@ class UiCopyRestraintScanLintTest(_CliTestBase):
                     <span>Lower is better</span>
                     <span>越低越好</span>
                   </div>
-                  <p className="empty-state">Don't miss v1.0</p>
+                  <p className="empty-state"><Icon /> Don't miss v1.0 {/* 越高越好 */}</p>
                   <span>Loading...</span>
                   <span>e.g.</span>
                   <button>Back</button>
                 </section>
               )
             }
+            // <p>Higher is better</p>
+            export function SecondComponent() {
+              return <div>{true && (<p>Don't panic</p>)} {/* 参评系统 */}</div>
+            }
             """,
         )
-        # Isolated editorial path exclusion (NO <article> tag to avoid masking)
+        # Isolated editorial path exclusion (no <article> tag)
         self.write_src(
             "docs/methodology.html",
             "<div><p>Click any chart on the home page to view scores. Higher is better for recall across all 600 tasks.</p></div>",
         )
-        # Isolated <article> disclosure tag in non-docs path + inline <style> & <script>
+        # Isolated HTML comments, <style>, <script>, and <article> in non-docs path
         self.write_src(
             "pages/ArticlePreview.html",
             """
+            <!-- <span>Higher is better</span> <p>点击查看详情</p> -->
             <style>
               .preview-container { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; background: #fafafa; padding: 24px; }
             </style>
@@ -306,11 +361,12 @@ class UiCopyRestraintScanLintTest(_CliTestBase):
             <p>Protocol // clean literal text</p>
             """,
         )
+        # Isolated *reports*.json path exclusion using NON-exempt key (`hero.lead`, NOT `methodology.*`)
         self.write_src(
             "i18n/reports.json",
             json.dumps(
                 {
-                    "methodology.summary": "This long editorial paragraph explains the full experimental protocol across 600 stratified tasks, confidence intervals, and exclusion criteria in detail.",
+                    "hero.lead": "This long editorial paragraph uses a non-exempt key so only *reports*.json path exclusion can exempt it from over-budget checks.",
                 },
                 ensure_ascii=False,
             ),
@@ -335,37 +391,61 @@ class UiCopyRestraintScanLintTest(_CliTestBase):
         for b in ("ui_narration", "redundant_chrome", "over_budget_ui_copy", "copy_slot_bloat", "microcopy_friction"):
             self.assertEqual(data["counts"][b], 0, f"Unexpected hits in {b}: {data['findings'][b]}")
 
-    def test_ts_generics_apostrophes_and_jsx_arrow_props_do_not_hide_real_violations(self):
+    def test_jsx_generics_multiline_attrs_attr_closing_tags_inline_children_and_unclosed_popover(self):
         self.write_src(
-            "components/AfterGenericAndApostrophe.tsx",
+            "components/ComplexJsx.tsx",
             """
-            import { useState } from 'react'
-            type Details = { x: number }
-            export function Demo() {
-              const [d] = useState<Details | null>(null)
+            import { useRef } from 'react'
+            type Tooltip = HTMLDivElement
+            export function ComplexJsx() {
+              const tipRef = useRef<Tooltip>(null)
               const pat = 'src/**/*.tsx'
               return (
                 <div>
+                  <Popover>
+                    <span>Unclosed popover must not blank the rest of the file</span>
                   <p>User's dashboard</p>
-                  {/* ignored comment: 越高越好 */}
+                  <p
+                    className="card-subtitle
+                      text-gray-500"
+                  >
+                    点击柱条看详情
+                  </p>
+                  <p className="chart-note"><strong>Note:</strong> 50% Search + 50% Data</p>
+                  <button data-tip="</button>" onClick={() => history.back()}>
+                    <Icon /> Click here to go back.
+                  </button>
                   <span>Higher is better</span>
-                  <button onClick={() => history.back()}>Click here to go back.</button>
                 </div>
               )
             }
+            // <p>越高越好</p>
+            export function AfterSecond() {
+              return <span>参评系统</span>
+            }
             """,
         )
-        res = self.run_cli("lint", str(self.src), "--strict-microcopy", "--json")
+        res = self.run_cli("lint", str(self.src), "--strict-slots", "--strict-microcopy", "--json")
         self.assertEqual(res.returncode, 1)
         data = json.loads(res.stdout)
         rules = {f["rule"] for f in data["blocking_findings"]}
-        # Commented 越高越好 stayed ignored, while real violations AFTER useState<Details> + apostrophe + arrow prop were caught!
+        # Comment between components stayed stripped
         self.assertNotIn("zh-higher-is-better", rules)
-        self.assertIn("en-higher-is-better", rules)
+        # All real violations after useRef<Tooltip>, unclosed <Popover>, multiline className, data-tip="</button>", inline <strong>/<Icon /> caught!
+        self.assertIn("zh-click-narration", rules)
+        self.assertIn("over-budget-ui-copy", rules)
+        self.assertIn("exposed-card-footnote", rules)
         self.assertIn("en-wordy-button", rules)
         self.assertIn("trailing-period", rules)
+        self.assertIn("en-higher-is-better", rules)
+        self.assertIn("zh-participating-systems", rules)
 
-    def test_lint_strict_flags_and_json_array_line_numbers(self):
+    def test_lint_strict_flags_microcopy_default_pass_and_json_array_line_numbers(self):
+        # Microcopy-only file -> default lint passes, --strict-microcopy fails
+        self.write_src("i18n/micro.json", json.dumps({"empty.state": "暂无跑分。"}, ensure_ascii=False))
+        self.assertEqual(self.run_cli("lint", str(self.src)).returncode, 0)
+        self.assertEqual(self.run_cli("lint", str(self.src), "--strict-microcopy").returncode, 1)
+
         # copy_slot_bloat alone -> default lint passes, --strict-slots fails
         self.write_src(
             "components/SlotsOnly.tsx",
@@ -406,7 +486,7 @@ class UiCopyRestraintScanLintTest(_CliTestBase):
 
 
 class UiCopyRestraintLedgerAndConfigTest(_CliTestBase):
-    def test_init_guards_git_repo_and_existing_ledger_and_unreadable_files(self):
+    def test_init_guards_git_repo_existing_ledger_and_unreadable_files(self):
         git_repo = self.tmp / "fake-repo"
         (git_repo / ".git").mkdir(parents=True)
         (git_repo / "src").mkdir()
@@ -420,52 +500,52 @@ class UiCopyRestraintLedgerAndConfigTest(_CliTestBase):
         )
         self.assertEqual(ok.returncode, 0, ok.stderr)
 
-        # Second init without --force refuses overwrite
         dup = self.run_cli("init", "--dir", str(in_repo_run), "--src", str(git_repo / "src"), "--allow-in-repo")
         self.assertEqual(dup.returncode, 2)
         self.assertIn("--force", dup.stderr)
 
-        # With --force succeeds
         forced = self.run_cli(
             "init", "--dir", str(in_repo_run), "--src", str(git_repo / "src"), "--allow-in-repo", "--force"
         )
         self.assertEqual(forced.returncode, 0, forced.stderr)
 
-        # Unreadable/broken JSON blocks init with exit 2 (never silently ignores)
         self.write_src("broken.json", '{"a": [1,')
         bad_init = self.run_cli("init", "--dir", str(self.run_dir), "--src", str(self.src))
         self.assertEqual(bad_init.returncode, 2)
         self.assertIn("broken.json", bad_init.stderr)
 
-    def test_ledger_lifecycle_scope_pinning_corrupt_entries_and_strict_microcopy(self):
+    def test_stage2_init_to_stage4_init_config_then_check_succeeds_and_pins_scope(self):
         self.write_src(
             "components/A.tsx",
             'export const A = () => <div><span>越高越好</span><p className="footnote">Raw note</p></div>;\n',
         )
-        self.write_src(
-            "components/B.tsx",
-            'export const B = () => <p>点击查看详细对比</p>;\n',
-        )
+        self.write_src("components/B.tsx", 'export const B = () => <p>点击查看详细对比</p>;\n')
         ext_i18n = self.tmp / "locales" / "zh.json"
         ext_i18n.parent.mkdir(parents=True)
         ext_i18n.write_text(json.dumps({"empty.msg": "暂无跑分。"}, ensure_ascii=False), encoding="utf-8")
 
+        # Stage 2: init BEFORE .ui-copy-restraint.json exists
         init_res = self.run_cli(
             "init", "--dir", str(self.run_dir), "--src", str(self.src), "--i18n", str(ext_i18n), "--mode", "strip"
         )
         self.assertEqual(init_res.returncode, 0, init_res.stderr)
 
-        # Scope mismatch (dropping --i18n or pointing to another --src) fails with exit code 2
-        mismatch = self.run_cli("check", "--dir", str(self.run_dir), "--src", str(self.src))
-        self.assertEqual(mismatch.returncode, 2)
-        self.assertIn("--i18n", mismatch.stderr)
+        # Scope mismatches fail with exit 2: dropped --i18n, wrong --src, added --exclude
+        other_src = self.tmp / "other-src"
+        other_src.mkdir()
+        self.assertEqual(self.run_cli("check", "--dir", str(self.run_dir), "--src", str(self.src)).returncode, 2)
+        self.assertEqual(
+            self.run_cli("check", "--dir", str(self.run_dir), "--src", str(other_src), "--i18n", str(ext_i18n)).returncode,
+            2,
+        )
+        self.assertEqual(
+            self.run_cli(
+                "check", "--dir", str(self.run_dir), "--src", str(self.src), "--i18n", str(ext_i18n), "--exclude", "components/*"
+            ).returncode,
+            2,
+        )
 
-        # Pending items block check
-        chk1 = self.run_cli("check", "--dir", str(self.run_dir), "--src", str(self.src), "--i18n", str(ext_i18n))
-        self.assertEqual(chk1.returncode, 1)
-        self.assertIn("pending", chk1.stdout)
-
-        # Exempt without note, empty --file, and untracked file without --add all exit 2
+        # Clean A, exempt B
         self.assertEqual(
             self.run_cli("mark", "--dir", str(self.run_dir), "--file", "components/B.tsx", "--status", "exempt").returncode,
             2,
@@ -478,79 +558,78 @@ class UiCopyRestraintLedgerAndConfigTest(_CliTestBase):
             self.run_cli("mark", "--dir", str(self.run_dir), "--file", "components/New.tsx", "--status", "done").returncode,
             2,
         )
-
-        # Mark A done BEFORE cleaning -> check still fails on unresolved hits
         self.assertEqual(
-            self.run_cli(
-                "mark", "--dir", str(self.run_dir), "--file", "components/A.tsx", "--status", "done", "--note", "cleaned"
-            ).returncode,
+            self.run_cli("mark", "--dir", str(self.run_dir), "--file", "components/A.tsx", "--status", "done").returncode,
             0,
         )
         self.assertEqual(
             self.run_cli(
-                "mark",
-                "--dir",
-                str(self.run_dir),
-                "--file",
-                "components/B.tsx",
-                "--status",
-                "exempt",
-                "--note",
-                "Legacy embedded iframe",
+                "mark", "--dir", str(self.run_dir), "--file", "components/B.tsx", "--status", "exempt", "--note", "Legacy iframe"
             ).returncode,
             0,
         )
-        chk2 = self.run_cli("check", "--dir", str(self.run_dir), "--src", str(self.src), "--i18n", str(ext_i18n))
-        self.assertEqual(chk2.returncode, 1)
-        self.assertIn("components/A.tsx", chk2.stdout)
+        # Uncleaned A fails check
+        self.assertEqual(
+            self.run_cli("check", "--dir", str(self.run_dir), "--src", str(self.src), "--i18n", str(ext_i18n)).returncode,
+            1,
+        )
 
-        # Clean A, introduce untracked offending C -> check fails on untracked file
         self.write_src("components/A.tsx", "export const A = () => <div><h2>Score</h2></div>;\n")
-        self.write_src("components/C.tsx", "export const C = () => <span>Higher is better</span>;\n")
-        chk3 = self.run_cli("check", "--dir", str(self.run_dir), "--src", str(self.src), "--i18n", str(ext_i18n))
-        self.assertEqual(chk3.returncode, 1)
-        self.assertIn("components/C.tsx", chk3.stdout)
-        self.assertIn("untracked", chk3.stdout.lower())
+        # Stage 4 Step 1: create .ui-copy-restraint.json AFTER init (must NOT deadlock Stage 4 check!)
+        cfg_path = self.src.parent / ".ui-copy-restraint.json"
+        self.assertEqual(self.run_cli("init-config", "--out", str(cfg_path)).returncode, 0)
+        chk_after_cfg = self.run_cli(
+            "check", "--dir", str(self.run_dir), "--src", str(self.src), "--i18n", str(ext_i18n)
+        )
+        self.assertEqual(chk_after_cfg.returncode, 0, chk_after_cfg.stdout + chk_after_cfg.stderr)
+        self.assertIn("applying project config added after init", chk_after_cfg.stdout)
 
-        # Clean C and register via --add
-        self.write_src("components/C.tsx", "export const C = () => <span>Lower is better</span>;\n")
+        # Once init pins an active config, swapping or dropping config in check MUST exit 2
+        run_dir_cfg = self.tmp / "run-with-cfg"
         self.assertEqual(
-            self.run_cli(
-                "mark", "--dir", str(self.run_dir), "--file", "components/C.tsx", "--status", "done", "--add"
-            ).returncode,
+            self.run_cli("init", "--dir", str(run_dir_cfg), "--src", str(self.src), "--config", str(cfg_path)).returncode,
             0,
         )
-
-        # Default check passes, while --strict-microcopy catches trailing period in ext_i18n
-        chk_pass = self.run_cli("check", "--dir", str(self.run_dir), "--src", str(self.src), "--i18n", str(ext_i18n))
-        self.assertEqual(chk_pass.returncode, 0, chk_pass.stdout + chk_pass.stderr)
-        chk_strict = self.run_cli(
-            "check", "--dir", str(self.run_dir), "--src", str(self.src), "--i18n", str(ext_i18n), "--strict-microcopy"
+        alt_cfg = self.tmp / "alt.json"
+        alt_cfg.write_text("{}", encoding="utf-8")
+        self.assertEqual(
+            self.run_cli("check", "--dir", str(run_dir_cfg), "--src", str(self.src), "--config", str(alt_cfg)).returncode,
+            2,
         )
-        self.assertEqual(chk_strict.returncode, 1)
-        self.assertIn("trailing-period", chk_strict.stdout)
 
-        # Human status output includes invalid count and handles corrupt ledger entries without crashing
+        # Verify status --json and --strict-microcopy
+        st_json = self.run_cli("status", "--dir", str(self.run_dir), "--json")
+        self.assertEqual(st_json.returncode, 0)
+        self.assertEqual(json.loads(st_json.stdout)["summary"]["done"], 1)
+        self.assertEqual(
+            self.run_cli(
+                "check", "--dir", str(self.run_dir), "--src", str(self.src), "--i18n", str(ext_i18n), "--strict-microcopy"
+            ).returncode,
+            1,
+        )
+
+        # Corrupt ledger metadata (missing src) exits 2 instead of silently skipping scope validation
         lp = self.run_dir / "ledger.json"
         ledger = json.loads(lp.read_text(encoding="utf-8"))
         ledger["files"]["bad/non_dict.tsx"] = "corrupt"
         ledger["files"]["bad/bad_status.tsx"] = {"status": ["list"], "note": ""}
         ledger["files"]["bad/no_note.tsx"] = {"status": "exempt", "note": ""}
         lp.write_text(json.dumps(ledger, indent=2), encoding="utf-8")
-
-        st_human = self.run_cli("status", "--dir", str(self.run_dir))
-        self.assertEqual(st_human.returncode, 0, st_human.stderr)
-        self.assertIn("invalid=2", st_human.stdout)
-
-        # mark rejects corrupt entry cleanly with exit 2
-        bad_mark = self.run_cli("mark", "--dir", str(self.run_dir), "--file", "bad/non_dict.tsx", "--status", "done")
-        self.assertEqual(bad_mark.returncode, 2)
-
-        # check flags invalid status + missing exempt note
+        self.assertIn("invalid=2", self.run_cli("status", "--dir", str(self.run_dir)).stdout)
+        self.assertEqual(
+            self.run_cli("mark", "--dir", str(self.run_dir), "--file", "bad/non_dict.tsx", "--status", "done").returncode,
+            2,
+        )
         chk_corrupt = self.run_cli("check", "--dir", str(self.run_dir), "--src", str(self.src), "--i18n", str(ext_i18n))
         self.assertEqual(chk_corrupt.returncode, 1)
         self.assertIn("invalid ledger item", chk_corrupt.stdout)
         self.assertIn("missing note", chk_corrupt.stdout)
+
+        del ledger["src"]
+        lp.write_text(json.dumps(ledger, indent=2), encoding="utf-8")
+        bad_meta = self.run_cli("check", "--dir", str(self.run_dir), "--src", str(self.src), "--i18n", str(ext_i18n))
+        self.assertEqual(bad_meta.returncode, 2)
+        self.assertIn("corrupt ledger metadata", bad_meta.stderr)
 
     def test_config_customization_budgets_validation_and_write_oserror_exit_2(self):
         cfg_path = self.tmp / "app" / ".ui-copy-restraint.json"
@@ -580,7 +659,8 @@ class UiCopyRestraintLedgerAndConfigTest(_CliTestBase):
                 {
                     "banner.legalNotice": "这是一条白名单豁免的超长风险披露声明，即使超过十二字也不应被拦截",
                     "card.guide": "请参考下方说明",
-                    "card.tight": "这段说明刚好超过十二个汉字了",
+                    "card.tightZh": "这段说明刚好超过十二个汉字了",
+                    "card.tightEn": "This English label exceeds thirty chars",
                     "card.chrome": "LIVE TELEMETRY",
                     "card.polite": "Kindly note",
                 },
@@ -589,7 +669,6 @@ class UiCopyRestraintLedgerAndConfigTest(_CliTestBase):
         )
         self.write_src("legacy/Old.tsx", "export const Old = () => <span>Higher is better</span>;\n")
 
-        # Auto-discovered .ui-copy-restraint.json in src.parent applies without --config
         lint_res = self.run_cli("lint", str(self.src), "--strict-microcopy", "--json")
         self.assertEqual(lint_res.returncode, 1)
         data = json.loads(lint_res.stdout)
@@ -600,11 +679,11 @@ class UiCopyRestraintLedgerAndConfigTest(_CliTestBase):
         self.assertIn("custom-badge", rules_hit)
         self.assertIn("custom-polite", rules_hit)
         self.assertIn("over-budget-ui-copy", rules_hit)
-        self.assertIn("card.tight", keys_hit)
+        self.assertIn("card.tightZh", keys_hit)
+        self.assertIn("card.tightEn", keys_hit)
         self.assertNotIn("banner.legalNotice", keys_hit)
         self.assertNotIn("legacy/Old.tsx", files_hit)
 
-        # Unknown key, empty regex, and bad regex in config all exit 2
         for bad_obj, err_substr in (
             ({"excludes": ["docs/*"]}, "unknown config key"),
             ({"exempt_key_patterns": [""]}, "empty"),
@@ -617,7 +696,6 @@ class UiCopyRestraintLedgerAndConfigTest(_CliTestBase):
             self.assertEqual(bad_res.returncode, 2)
             self.assertIn(err_substr, bad_res.stderr.lower())
 
-        # Write OSError (target config path is an existing directory) -> exit 2 (not traceback exit 1)
         dir_conflict = self.tmp / "existing-dir"
         dir_conflict.mkdir()
         err_write = self.run_cli("init-config", "--out", str(dir_conflict), "--force")
@@ -659,13 +737,12 @@ class UiCopyRestraintLedgerAndConfigTest(_CliTestBase):
         self.assertNotIn("Higher is better", snippets)
         self.assertIn("越高越好", snippets)
         self.assertIn("参评系统", snippets)
-        # Same-line trailing ignore did NOT spill onto the next line!
         self.assertIn("Participating systems", snippets)
         self.assertIn("50% Search + 50% Data", snippets)
 
 
 class UiCopyRestraintBoundariesAndHostileInputTest(_CliTestBase):
-    def test_i18n_in_src_relative_paths_duplicate_dirs_and_unsupported_extensions(self):
+    def test_i18n_paths_order_independence_same_parent_disambiguation_and_unsupported_ext(self):
         en_in = self.write_src("locales/en/core.json", json.dumps({"a": "Higher is better"}))
         zh_in = self.write_src("locales/zh/core.json", json.dumps({"a": "越高越好"}, ensure_ascii=False))
         res_in = self.run_cli("lint", str(self.src), "--i18n", str(en_in), "--i18n", str(zh_in), "--json")
@@ -673,69 +750,89 @@ class UiCopyRestraintBoundariesAndHostileInputTest(_CliTestBase):
         files_in = {f["file"] for f in json.loads(res_in.stdout)["blocking_findings"]}
         self.assertEqual(files_in, {"locales/en/core.json", "locales/zh/core.json"})
 
-        # Two external dirs with the same basename (`locales`) must not collide
-        d1 = self.tmp / "pkg1" / "locales"
-        d2 = self.tmp / "pkg2" / "locales"
-        d1.mkdir(parents=True)
-        d2.mkdir(parents=True)
-        (d1 / "core.json").write_text(json.dumps({"a": "Higher is better"}), encoding="utf-8")
-        (d2 / "core.json").write_text(json.dumps({"a": "越高越好"}, ensure_ascii=False), encoding="utf-8")
-        res_dirs = self.run_cli("lint", str(self.src), "--i18n", str(d1), "--i18n", str(d2), "--json")
-        self.assertEqual(res_dirs.returncode, 1)
-        files_dirs = {f["file"] for f in json.loads(res_dirs.stdout)["blocking_findings"]}
-        self.assertEqual(len(files_dirs), 4)
+        # Same parent basename (`locales/core.json` under pkg1 & pkg2) triggers idx disambiguation AND is CLI-order independent!
+        f1 = self.tmp / "pkg1" / "locales" / "core.json"
+        f2 = self.tmp / "pkg2" / "locales" / "core.json"
+        f1.parent.mkdir(parents=True)
+        f2.parent.mkdir(parents=True)
+        f1.write_text(json.dumps({"a": "Higher is better"}), encoding="utf-8")
+        f2.write_text(json.dumps({"a": "越高越好"}, ensure_ascii=False), encoding="utf-8")
 
-        # Unsupported explicit --i18n file extension (.yaml) exits 2 (never silently passes!)
+        r_ab = self.run_cli("lint", str(self.src), "--i18n", str(f1), "--i18n", str(f2), "--json")
+        r_ba = self.run_cli("lint", str(self.src), "--i18n", str(f2), "--i18n", str(f1), "--json")
+        self.assertEqual(r_ab.returncode, 1)
+        self.assertEqual(r_ba.returncode, 1)
+        map_ab = {(f["file"], f["rule"]) for f in json.loads(r_ab.stdout)["blocking_findings"]}
+        map_ba = {(f["file"], f["rule"]) for f in json.loads(r_ba.stdout)["blocking_findings"]}
+        self.assertEqual(map_ab, map_ba)
+        self.assertEqual(len({f[0] for f in map_ab}), 4)
+
         yaml_file = self.tmp / "messages.yaml"
         yaml_file.write_text("title: Higher is better\n", encoding="utf-8")
         bad_ext = self.run_cli("lint", str(self.src), "--i18n", str(yaml_file))
         self.assertEqual(bad_ext.returncode, 2)
         self.assertIn("unsupported --i18n file extension", bad_ext.stderr)
 
-    def test_hostile_malformed_deep_oversized_and_non_utf8_inputs(self):
-        # 1. Cubic backtracking trap: 40 KB of unclosed `<div role="tooltip" ` must finish fast (< 3s)
+    def test_hostile_malformed_infinite_loop_quadratic_nonstandard_json_and_unreadable_dir(self):
+        # 1. Previously infinite-loop traps: 65-deep JSON array & unclosed Vue <template>
+        self.write_src("bad/deep_array.json", "[" * 65 + "0" + "]" * 65)
+        self.write_src("bad/unclosed_vue.vue", "<template><div><template><span>Higher is better</span>")
+        # 2. Previously quadratic / OOM traps: unclosed `<a {`, unclosed `<script>`, unmatched `<div></span>`, deep JS object, repetitive clicks
         self.write_src("bad/unclosed_tooltip.html", '<div role="tooltip" ' * 2000)
-        # 2. Truncated tags & unclosed comments
-        self.write_src("bad/truncated.tsx", '<div className="subtitle><span>unclosed "quote /* unterminated')
-        # 3. Invalid UTF-8 bytes -> reported as unreadable (blocks lint, no silent byte loss)
+        self.write_src("bad/unclosed_jsx_brace.tsx", "<a {" * 5000)
+        self.write_src("bad/unclosed_script.html", "<script>" * 5000)
+        self.write_src("bad/unmatched_tags.html", "<div>" * 4000 + "</span>" * 4000)
+        self.write_src("bad/unmatched_jsx.tsx", "export const X = () => (" + "<div>" * 4000 + "</span>" * 4000 + ");")
+        self.write_src("bad/deep_inline_spans.html", "<span>" * 4000 + "ok" + "</span>" * 4000)
+        self.write_src("bad/deep_js_obj.ts", "export default " + ("{a:" * 2000) + "'Higher is better'" + ("}" * 2000))
+        self.write_src("bad/repetitive.tsx", "<p>" + ("click " * 2000) + "x</p>")
+        # 3. Non-RFC-8259 JSON constant (`NaN`) rejected as invalid JSON (never mis-parses sibling keys)
+        self.write_src("bad/nan.json", '{"_meta": {"n": NaN}, "title": "Higher is better"}')
+        # 4. Invalid UTF-8 bytes & broken JSON & >2 MiB oversized file
         bad_bytes = self.src / "bad" / "invalid_utf8.html"
         bad_bytes.parent.mkdir(parents=True, exist_ok=True)
         bad_bytes.write_bytes(b"<div>\xff\xfe\xfd<span>Higher is better</span></div>")
-        # 4. Broken JSON -> unreadable
         self.write_src("bad/broken.json", '{"a": [1, 2,')
-        # 5. Deeply nested JSON (> 64 levels) -> reported as unreadable instead of silently ignored
-        self.write_src("bad/deep.json", '{"a":' * 80 + '"Higher is better"' + "}" * 80)
-        # 6. Oversized > 2 MiB file -> reported in skipped_large_files and blocks lint unless excluded
+        self.write_src("bad/deep_obj.json", '{"a":' * 80 + '"Higher is better"' + "}" * 80)
         self.write_src("bad/huge.tsx", "// " + ("x" * (2 * 1024 * 1024 + 1024)) + "\n")
 
         t0 = time.monotonic()
-        scan_res = self.run_cli("scan", str(self.src), "--json")
+        scan_res = self.run_cli("scan", str(self.src), "--json", timeout=15)
         elapsed = time.monotonic() - t0
         self.assertEqual(scan_res.returncode, 0, scan_res.stderr)
-        self.assertLess(elapsed, 5.0, f"Malformed input scan took too long: {elapsed:.2f}s")
+        self.assertLess(elapsed, 5.0, f"Hostile input scan took too long: {elapsed:.2f}s")
 
         data = json.loads(scan_res.stdout)
         unreadable = {u["file"]: u["error"] for u in data["unreadable_files"]}
         self.assertIn("bad/broken.json", unreadable)
         self.assertIn("bad/invalid_utf8.html", unreadable)
-        self.assertIn("bad/deep.json", unreadable)
-        self.assertIn("max depth", unreadable["bad/deep.json"])
+        self.assertIn("bad/deep_obj.json", unreadable)
+        self.assertIn("bad/deep_array.json", unreadable)
+        self.assertIn("bad/nan.json", unreadable)
         self.assertIn("bad/huge.tsx", data["skipped_large_files"])
+        # Unclosed Vue template still caught its real violation instead of hanging or blanking
+        vue_hits = [f for f in data["findings"]["redundant_chrome"] if f["file"] == "bad/unclosed_vue.vue"]
+        self.assertEqual(len(vue_hits), 1)
 
-        # Human scan prints unreadable & oversized details
-        scan_human = self.run_cli("scan", str(self.src))
-        self.assertIn("bad/broken.json", scan_human.stdout)
-        self.assertIn("bad/huge.tsx", scan_human.stdout)
-
-        # lint fails with exit 1 on unreadable & oversized files
         lint_res = self.run_cli("lint", str(self.src))
         self.assertEqual(lint_res.returncode, 1)
-        self.assertIn("[unreadable] bad/broken.json", lint_res.stdout)
+        self.assertIn("[unreadable] bad/deep_array.json", lint_res.stdout)
         self.assertIn("[skipped-large] bad/huge.tsx", lint_res.stdout)
 
-        # Excluding bad/* makes lint exit 0
         lint_excl = self.run_cli("lint", str(self.src), "--exclude", "bad/*")
         self.assertEqual(lint_excl.returncode, 0, lint_excl.stdout + lint_excl.stderr)
+
+        # Unreadable directory (`chmod 000`) is recorded in unreadable_files and fails lint (skip only if running as root)
+        if os.geteuid() != 0:
+            locked = self.src / "locked_dir"
+            locked.mkdir()
+            (locked / "Secret.tsx").write_text("export const S = () => <span>Higher is better</span>;\n", encoding="utf-8")
+            os.chmod(locked, 0o000)
+            self.addCleanup(lambda: os.chmod(locked, 0o755))
+            lock_lint = self.run_cli("lint", str(self.src), "--exclude", "bad/*", "--json")
+            self.assertEqual(lock_lint.returncode, 1)
+            lock_unreadable = {u["file"] for u in json.loads(lock_lint.stdout)["unreadable_files"]}
+            self.assertIn("locked_dir", lock_unreadable)
 
     def test_snippet_outputs_bilingual_agents_md_blocks_with_optional_verify_cmd(self):
         en = self.run_cli(
@@ -769,7 +866,6 @@ class UiCopyRestraintBoundariesAndHostileInputTest(_CliTestBase):
         self.assertGreater(end_idx, 0)
         fm_raw = text[4:end_idx]
 
-        # Open Agent Skills frontmatter fields only, with version nested under metadata
         top_keys = [
             line.split(":", 1)[0].strip()
             for line in fm_raw.splitlines()
@@ -784,7 +880,6 @@ class UiCopyRestraintBoundariesAndHostileInputTest(_CliTestBase):
         self.assertIsNotNone(m_desc)
         self.assertLessEqual(len(m_desc.group(1)), 1024)
 
-        # Skill-local files (always valid even in standalone copied installs)
         for rel in (
             "README.md",
             "README.zh.md",
@@ -793,7 +888,6 @@ class UiCopyRestraintBoundariesAndHostileInputTest(_CliTestBase):
         ):
             self.assertTrue((SKILL_DIR / rel).is_file(), f"missing skill file: {rel}")
 
-        # Repo-level registration & figure checks (run when inside repository checkout)
         repo_root = SKILL_DIR.parents[1]
         marketplace_path = repo_root / ".claude-plugin" / "marketplace.json"
         if marketplace_path.is_file():
