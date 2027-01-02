@@ -24,7 +24,7 @@
 
 ## 3. 状态与边界
 
-- **v1.0**：确定性 CLI（`scripts/ui_copy_restraint.py`）已配齐单元测试、畸形输入测试与变异验证（`python3 -m unittest discover -s skills/ui-copy-restraint/tests`）；尚未做跨模型盲评对照实验。
+- **v1.0**：确定性 CLI（`scripts/ui_copy_restraint.py`）已配齐单元测试与畸形输入测试（`python3 -m unittest discover -s skills/ui-copy-restraint/tests`）；尚未做跨模型盲评对照实验。
 - 静态扫描覆盖常见 JSX/TSX/HTML/Vue 模板与 JSON/JS/TS 多语言文件；运行时跨函数动态拼装或由远程 CMS 下发的文案仍需在 Stage 5 结合视觉验收复核。
 - 内置正则覆盖英文与简体中文；其他语种项目可在 `.ui-copy-restraint.json` 中追加自定义模式。
 

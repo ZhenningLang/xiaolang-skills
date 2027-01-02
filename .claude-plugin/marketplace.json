@@ -45,7 +45,7 @@
     },
     {
       "name": "ui-copy-restraint",
-      "description": "Systemic UI copy-restraint workflow and deterministic EN/ZH linter/ledger CLI for dashboards, leaderboards, and SaaS pages: delete redundant copy slots first, enforce 3 countable hard red lines with `?` popover relocation, synchronize multi-locale i18n keys, and lock in permanent AGENTS.md rules + CI linting (v1.0; CLI unit-tested with mutation & malformed-input checks, blind evals not run yet).",
+      "description": "Systemic UI copy-restraint workflow and deterministic EN/ZH linter/ledger CLI for dashboards, leaderboards, and SaaS pages: delete redundant copy slots first, enforce 3 countable hard red lines with `?` popover relocation, synchronize multi-locale i18n keys, and lock in permanent AGENTS.md rules + CI linting (v1.0; CLI covered by unit and malformed-input tests, blind evals not run yet).",
       "source": "./",
       "strict": false,
       "skills": [

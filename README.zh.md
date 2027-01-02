@@ -12,7 +12,7 @@
 | [think-compare](skills/think-compare/README.zh.md) | 在已有的几个选项里选一个：先定维度，每个维度给胜者，最后给一个带前提的裁决 | v1。和直接问比，八道技术选型题，另一家公司的模型两种顺序盲评：16 次评判里 11 次偏好用技能的回答，8 道题里 5 道两种顺序都偏好它（直接问 2 道）。满分 12 的平均分 10.875 对 10.5，差距主要在写明前提和写出查得到的差别。见[证据](skills/think-compare/README.zh.md#3-证据) |
 | [ux-walkthrough](skills/ux-walkthrough/README.zh.md) | 面向任务型 Web 界面的黑盒认知走查：无网址盲写心智剧本、令牌打卡账本、独立看图验账、六步产品减法门禁、三层渐进拍板报告与对账式独立交互原型 | v1.5。经五轮真实前端重构实战加固（三层渐进拍板面、对标参考站与勿动区域白话登记、同屏/同页共视损失强制拍板、按所选选项精准冻结原型任务书、已渲染真页面底稿与 `reconcile-prototype` 区块/数值保真对账）。v1 基线和直接问比，六项混合任务（4 个带健康负样本的动态 SPA + 2 个真实公开 Web 应用），另一家公司的模型两种顺序盲评：12 次评判全部偏好用技能（6 项任务两种顺序均胜出），满分 12 的平均分 11.75 对 8.0（直接问在自由探索广度 C2 上略高：2.0 对 1.75）。见[证据](skills/ux-walkthrough/README.zh.md#4-证据) |
 | [ui-theme](skills/ui-theme/README.zh.md) | 参考驱动的 Web UI 设计系统落地（新建带主题脚手架 / 已有网站改造双模式）：独立可扩展模板站目录、6 层 DNA + 必拆旧元素清单入 `DESIGN.md`、脚手架与全表面扫描账本（支持纯 CSS 胶囊与双主题）、Before/After/参考站三图实拍验收 | v1.1。经首次真实改造复盘加固，确定性脚手架与扫描脚本已配齐单元测试，尚未做跨模型盲评。见[说明](skills/ui-theme/README.zh.md) |
-| [ui-copy-restraint](skills/ui-copy-restraint/README.zh.md) | 根治 AI 界面解释文案膨胀的工作流与中英文确定性机检门禁（存量清理 / 项目防线双模式）：优先从组件删槽位、执行三条可数硬红线与 `?` 气泡分流、跨语种压缩微文案，并固化进 `AGENTS.md` 与 CI 校验 | v1.0。确定性 CLI 已配齐单元测试、畸形输入与变异验证，尚未做跨模型盲评。见[说明](skills/ui-copy-restraint/README.zh.md) |
+| [ui-copy-restraint](skills/ui-copy-restraint/README.zh.md) | 根治 AI 界面解释文案膨胀的工作流与中英文确定性机检门禁（存量清理 / 项目防线双模式）：优先从组件删槽位、执行三条可数硬红线与 `?` 气泡分流、跨语种压缩微文案，并固化进 `AGENTS.md` 与 CI 校验 | v1.0。确定性 CLI 已配齐单元测试与畸形输入测试，尚未做跨模型盲评。见[说明](skills/ui-copy-restraint/README.zh.md) |
 
 ## 工具
 

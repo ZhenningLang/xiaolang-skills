@@ -55,7 +55,7 @@ Generate a starter file with `python3 "$UCR" init-config --out .ui-copy-restrain
   "max_cjk_chars": 42,
   "max_latin_chars": 110,
   "exclude": ["docs/*", "articles/*", "*reports*.json"],
-  "exempt_key_patterns": ["(?:^|\\.)(methodology|tooltip|popover|help)(?:\\.|$)"],
+  "exempt_key_patterns": ["(?:^|\\.)(methodology|tooltip|popover|help)(?:\\.|\\[|$)"],
   "allowlist_keys": ["checkout.regulatoryNotice"],
   "allowlist_files": ["pages/LegacyConsent.tsx"],
   "extra_narration_patterns": [

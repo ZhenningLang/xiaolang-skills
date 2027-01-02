@@ -24,7 +24,7 @@ Telling a coding agent to "be more restrained" or "write fewer explanations" wea
 
 ## 3. Status & limits
 
-- **v1.0**: Deterministic CLI (`scripts/ui_copy_restraint.py`) is covered by unit tests including hostile/malformed input tests and mutation checks (`python3 -m unittest discover -s skills/ui-copy-restraint/tests`); cross-model blind evals have not been run yet.
+- **v1.0**: Deterministic CLI (`scripts/ui_copy_restraint.py`) is covered by unit and malformed-input tests (`python3 -m unittest discover -s skills/ui-copy-restraint/tests`); cross-model blind evals have not been run yet.
 - Static scanning targets standard JSX/TSX/HTML/Vue markup and JSON/JS/TS i18n bundles; strings assembled dynamically at runtime across helper functions or fetched from a remote CMS still require visual review in Stage 5.
 - Default patterns cover English and Simplified Chinese; projects in other languages can add localized patterns in `.ui-copy-restraint.json`.
 
