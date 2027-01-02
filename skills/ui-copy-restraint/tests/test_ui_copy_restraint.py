@@ -223,5 +223,193 @@ class UiCopyRestraintSlice1Test(unittest.TestCase):
         self.assertIn("components/Bad.tsx", res_block.stdout)
 
 
+class UiCopyRestraintSlice2Test(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="ui-copy-restraint-s2-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.src = self.tmp / "app" / "src"
+        self.src.mkdir(parents=True)
+        self.run_dir = self.tmp / "run"
+
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), *args],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
+    def write_src(self, rel: str, content: str) -> Path:
+        p = self.src / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(content, encoding="utf-8")
+        return p
+
+    def test_init_rejects_run_dir_inside_git_repo_unless_overridden(self):
+        git_repo = self.tmp / "fake-repo"
+        (git_repo / ".git").mkdir(parents=True)
+        (git_repo / "src").mkdir()
+        in_repo_run = git_repo / "run-state"
+        res = self.run_cli("init", "--dir", str(in_repo_run), "--src", str(git_repo / "src"))
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("inside a git repository", res.stderr)
+
+        ok = self.run_cli(
+            "init", "--dir", str(in_repo_run), "--src", str(git_repo / "src"), "--allow-in-repo"
+        )
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+
+    def test_ledger_lifecycle_enforces_zero_skip_and_blocks_remaining_or_untracked_hits(self):
+        self.write_src(
+            "components/A.tsx",
+            'export const A = () => <div><span>越高越好</span><p className="footnote">Raw note</p></div>;\n',
+        )
+        self.write_src(
+            "components/B.tsx",
+            'export const B = () => <p>点击查看详细对比</p>;\n',
+        )
+
+        init_res = self.run_cli("init", "--dir", str(self.run_dir), "--src", str(self.src), "--mode", "strip")
+        self.assertEqual(init_res.returncode, 0, init_res.stderr)
+
+        # Pending items block check
+        chk1 = self.run_cli("check", "--dir", str(self.run_dir), "--src", str(self.src))
+        self.assertEqual(chk1.returncode, 1)
+        self.assertIn("pending", chk1.stdout)
+
+        # Exempt without note must fail with exit code 2
+        bad_exempt = self.run_cli(
+            "mark", "--dir", str(self.run_dir), "--file", "components/B.tsx", "--status", "exempt"
+        )
+        self.assertEqual(bad_exempt.returncode, 2)
+        self.assertIn("note", bad_exempt.stderr.lower())
+
+        # Mark A done BEFORE actually cleaning A -> check must STILL FAIL because blocking hits remain!
+        self.assertEqual(
+            self.run_cli(
+                "mark", "--dir", str(self.run_dir), "--file", "components/A.tsx", "--status", "done", "--note", "cleaned"
+            ).returncode,
+            0,
+        )
+        self.assertEqual(
+            self.run_cli(
+                "mark",
+                "--dir",
+                str(self.run_dir),
+                "--file",
+                "components/B.tsx",
+                "--status",
+                "exempt",
+                "--note",
+                "Legacy embedded third-party iframe view",
+            ).returncode,
+            0,
+        )
+        chk2 = self.run_cli("check", "--dir", str(self.run_dir), "--src", str(self.src))
+        self.assertEqual(chk2.returncode, 1)
+        self.assertIn("components/A.tsx", chk2.stdout)
+
+        # Actually clean A, then introduce a brand-new untracked offending file C -> check fails on untracked file
+        self.write_src("components/A.tsx", "export const A = () => <div><h2>Score</h2></div>;\n")
+        self.write_src("components/C.tsx", "export const C = () => <span>Higher is better</span>;\n")
+        chk3 = self.run_cli("check", "--dir", str(self.run_dir), "--src", str(self.src))
+        self.assertEqual(chk3.returncode, 1)
+        self.assertIn("components/C.tsx", chk3.stdout)
+        self.assertIn("untracked", chk3.stdout.lower())
+
+        # Clean C -> status + check pass!
+        self.write_src("components/C.tsx", "export const C = () => <span>Lower is better</span>;\n")
+        status_res = self.run_cli("status", "--dir", str(self.run_dir), "--json")
+        self.assertEqual(status_res.returncode, 0, status_res.stderr)
+        status_data = json.loads(status_res.stdout)
+        self.assertEqual(status_data["summary"]["done"], 1)
+        self.assertEqual(status_data["summary"]["exempt"], 1)
+        self.assertEqual(status_data["summary"]["pending"], 0)
+
+        chk4 = self.run_cli("check", "--dir", str(self.run_dir), "--src", str(self.src))
+        self.assertEqual(chk4.returncode, 0, chk4.stdout + chk4.stderr)
+        self.assertIn("PASS", chk4.stdout)
+
+    def test_init_config_and_custom_config_extend_rules_and_allowlists(self):
+        cfg_path = self.tmp / "app" / ".ui-copy-restraint.json"
+        res = self.run_cli("init-config", "--out", str(cfg_path))
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertTrue(cfg_path.is_file())
+
+        # Second call without --force must exit 2
+        res_dup = self.run_cli("init-config", "--out", str(cfg_path))
+        self.assertEqual(res_dup.returncode, 2)
+
+        # Customize config with extra banned pattern + tighter budget + allowlist key
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        cfg["extra_narration_patterns"] = [
+            {"id": "custom-guide", "pattern": "请参考下方说明", "hint": "Delete guide phrase."}
+        ]
+        cfg["allowlist_keys"] = ["banner.legalNotice"]
+        cfg_path.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        self.write_src(
+            "i18n/core.json",
+            json.dumps(
+                {
+                    "banner.legalNotice": "这是一条经产品法务明确豁免的超长风险披露声明，即使超过四十二字也不应被拦截，因为它列在项目配置文件白名单里",
+                    "card.guide": "请参考下方说明",
+                },
+                ensure_ascii=False,
+            ),
+        )
+        lint_res = self.run_cli("lint", str(self.src), "--config", str(cfg_path), "--json")
+        self.assertEqual(lint_res.returncode, 1)
+        data = json.loads(lint_res.stdout)
+        rules_hit = [f["rule"] for f in data["blocking_findings"]]
+        keys_hit = [f.get("key") for f in data["blocking_findings"]]
+        self.assertIn("custom-guide", rules_hit)
+        self.assertNotIn("banner.legalNotice", keys_hit)
+
+    def test_inline_ignore_requires_non_empty_reason(self):
+        self.write_src(
+            "components/InlineIgnore.tsx",
+            """
+            export function Demo() {
+              return (
+                <div>
+                  {/* ui-copy-restraint-ignore: required regulatory label */}
+                  <span>Higher is better</span>
+                  {/* ui-copy-restraint-ignore */}
+                  <span>越高越好</span>
+                </div>
+              )
+            }
+            """,
+        )
+        res = self.run_cli("lint", str(self.src), "--json")
+        self.assertEqual(res.returncode, 1)
+        data = json.loads(res.stdout)
+        snippets = [f["snippet"] for f in data["blocking_findings"]]
+        self.assertNotIn("Higher is better", snippets)
+        self.assertIn("越高越好", snippets)
+
+    def test_hostile_and_malformed_inputs_terminate_safely_without_crash(self):
+        # 1. Truncated tags and unclosed quotes
+        self.write_src("bad/truncated.tsx", '<div className="subtitle><span>unclosed "quote /* unterminated')
+        # 2. Invalid UTF-8 bytes
+        bad_bytes = self.src / "bad" / "invalid_utf8.html"
+        bad_bytes.parent.mkdir(parents=True, exist_ok=True)
+        bad_bytes.write_bytes(b"<div>\xff\xfe\xfd<span>Higher is better</span></div>")
+        # 3. Broken JSON -> reported in unreadable_files, does not crash
+        self.write_src("bad/broken.json", '{"a": [1, 2,')
+        # 4. Deeply nested JSON (depth > 64)
+        nested = '{"a":' * 120 + '"ok"' + '}' * 120
+        self.write_src("bad/deep.json", nested)
+        # 5. Repetitive hostile regex input (no ReDoS hang)
+        self.write_src("bad/repetitive.tsx", "<p>" + ("click " * 2000) + "x</p>")
+
+        res = self.run_cli("scan", str(self.src), "--json")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        data = json.loads(res.stdout)
+        unreadable = {u["file"] for u in data["unreadable_files"]}
+        self.assertIn("bad/broken.json", unreadable)
+
+
 if __name__ == "__main__":
     unittest.main()
