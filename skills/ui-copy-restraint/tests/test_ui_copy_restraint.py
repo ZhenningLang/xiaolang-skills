@@ -377,6 +377,9 @@ class UiCopyRestraintSlice2Test(unittest.TestCase):
                   <span>Higher is better</span>
                   {/* ui-copy-restraint-ignore */}
                   <span>越高越好</span>
+                  {/* ui-copy-restraint-ignore:   */}
+                  <span>参评系统</span>
+                  <p>50% Search + 50% Data</p>
                 </div>
               )
             }
@@ -388,6 +391,8 @@ class UiCopyRestraintSlice2Test(unittest.TestCase):
         snippets = [f["snippet"] for f in data["blocking_findings"]]
         self.assertNotIn("Higher is better", snippets)
         self.assertIn("越高越好", snippets)
+        self.assertIn("参评系统", snippets)
+        self.assertIn("50% Search + 50% Data", snippets)
 
     def test_hostile_and_malformed_inputs_terminate_safely_without_crash(self):
         # 1. Truncated tags and unclosed quotes
@@ -409,6 +414,112 @@ class UiCopyRestraintSlice2Test(unittest.TestCase):
         data = json.loads(res.stdout)
         unreadable = {u["file"] for u in data["unreadable_files"]}
         self.assertIn("bad/broken.json", unreadable)
+
+
+class UiCopyRestraintSlice3Test(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="ui-copy-restraint-s3-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.src = self.tmp / "app" / "src"
+        self.src.mkdir(parents=True)
+
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), *args],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
+    def test_snippet_outputs_bilingual_agents_md_blocks_with_optional_verify_cmd(self):
+        en = self.run_cli(
+            "snippet",
+            "--format",
+            "agents-md",
+            "--lang",
+            "en",
+            "--verify-cmd",
+            "python3 scripts/ui_copy_restraint.py lint src",
+        )
+        self.assertEqual(en.returncode, 0, en.stderr)
+        self.assertIn("## UI Copy Restraint", en.stdout)
+        self.assertIn("Never narrate", en.stdout)
+        self.assertIn("delete the entire DOM", en.stdout)
+        self.assertIn("`?`", en.stdout)
+        self.assertIn("python3 scripts/ui_copy_restraint.py lint src", en.stdout)
+
+        zh = self.run_cli("snippet", "--format", "agents-md", "--lang", "zh")
+        self.assertEqual(zh.returncode, 0, zh.stderr)
+        self.assertIn("## 界面文案克制", zh.stdout)
+        self.assertIn("禁止复述", zh.stdout)
+        self.assertIn("删整个 DOM", zh.stdout)
+        self.assertIn("`?`", zh.stdout)
+
+    def test_extra_i18n_and_invalid_config_return_expected_exit_codes(self):
+        en_i18n = self.tmp / "locales" / "en" / "core.json"
+        zh_i18n = self.tmp / "locales" / "zh" / "core.json"
+        en_i18n.parent.mkdir(parents=True)
+        zh_i18n.parent.mkdir(parents=True)
+        en_i18n.write_text(json.dumps({"hero.sub": "Click any bar to view details"}), encoding="utf-8")
+        zh_i18n.write_text(json.dumps({"hero.sub": "点击查看详情"}, ensure_ascii=False), encoding="utf-8")
+
+        lint_i18n = self.run_cli(
+            "lint", str(self.src), "--i18n", str(en_i18n), "--i18n", str(zh_i18n), "--json"
+        )
+        self.assertEqual(lint_i18n.returncode, 1)
+        data = json.loads(lint_i18n.stdout)
+        self.assertEqual(data["blocking_count"], 2)
+        files = {f["file"] for f in data["blocking_findings"]}
+        self.assertEqual(len(files), 2)
+        self.assertIn("@i18n/en/core.json", files)
+        self.assertIn("@i18n/zh/core.json", files)
+
+        # Auto-discovered .ui-copy-restraint.json in src.parent is applied without --config
+        auto_cfg = self.src.parent / ".ui-copy-restraint.json"
+        auto_cfg.write_text(json.dumps({"allowlist_keys": ["hero.sub"]}), encoding="utf-8")
+        lint_auto = self.run_cli(
+            "lint", str(self.src), "--i18n", str(en_i18n), "--i18n", str(zh_i18n), "--json"
+        )
+        self.assertEqual(lint_auto.returncode, 0, lint_auto.stdout + lint_auto.stderr)
+
+        # Bad regex in config must fail cleanly with exit code 2
+        bad_cfg = self.tmp / "bad.json"
+        bad_cfg.write_text(
+            json.dumps({"extra_narration_patterns": [{"id": "bad", "pattern": "[unclosed"}]}),
+            encoding="utf-8",
+        )
+        bad_res = self.run_cli("lint", str(self.src), "--config", str(bad_cfg))
+        self.assertEqual(bad_res.returncode, 2)
+        self.assertIn("invalid regex", bad_res.stderr.lower())
+
+    def test_div_tooltip_and_jsx_subtitle_prop_above_tabs(self):
+        p = self.src / "components" / "CardProps.tsx"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(
+            """
+            export function CardProps() {
+              return (
+                <div>
+                  <div role="tooltip">
+                    <div>50% retrieval accuracy + 50% calibration across 600 tasks; cold-start trials excluded from main ranking.</div>
+                  </div>
+                  <CardHeader title="Metrics" subtitle="Pick a slice below" />
+                  <TabsList>
+                    <button>All</button>
+                    <button>EU</button>
+                  </TabsList>
+                </div>
+              )
+            }
+            """,
+            encoding="utf-8",
+        )
+        res = self.run_cli("lint", str(self.src), "--strict-slots", "--json")
+        self.assertEqual(res.returncode, 1)
+        data = json.loads(res.stdout)
+        self.assertEqual(data["counts"]["over_budget_ui_copy"], 0)
+        self.assertEqual(data["counts"]["copy_slot_bloat"], 1)
+        self.assertEqual(data["findings"]["copy_slot_bloat"][0]["rule"], "subtitle-above-tabs")
 
 
 if __name__ == "__main__":

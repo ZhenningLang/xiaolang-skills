@@ -137,7 +137,8 @@ UI_NARRATION_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
     (
         "en-click-narration",
         re.compile(
-            r"\bclick\s+(?:any\s+|a\s+|the\s+|on\s+|bars?\s+|rows?\s+|cards?\s+|items?\s+|cells?\s+)?"
+            r"\bclick\s+(?:on\s+)?(?:(?:any|a|an|the|each)\s+)?"
+            r"(?:(?:bar|row|card|item|cell|chart|point|column|tab|system|model)s?\s+)?"
             r"to\s+(?:view|see|open|inspect|explore|drill|switch)\b",
             re.IGNORECASE,
         ),
@@ -245,8 +246,9 @@ FOOTNOTE_CLASS_RE = re.compile(
     r"\b(?:footnote|card-?note|chart-?note|data-?note|methodology-?note|disclaimer|caveat)\b",
     re.IGNORECASE,
 )
-DISCLOSURE_TAG_RE = re.compile(
-    r"<(Popover|Tooltip|HoverCard|details|article)\b[^>]*>[\s\S]*?</\1>",
+DISCLOSURE_OPEN_RE = re.compile(
+    r"<(?P<tag>Popover|Tooltip|HoverCard|details|article)\b(?P<attrs>[^>]*)>"
+    r"|<(?P<divtag>div|section|aside|span)\b(?P<divattrs>[^>]*(?:role\s*=\s*[\"']tooltip[\"']|(?:help|info)-?popover|tooltip-?content)[^>]*)>",
     re.IGNORECASE,
 )
 COPY_ATTR_RE = re.compile(
@@ -386,8 +388,8 @@ def _extract_inline_ignored_lines(raw_text: str) -> set[int]:
         if not m:
             continue
         reason = m.group(1)
-        # Strip closing comment delimiters so empty `/* ui-copy-restraint-ignore: */` is rejected
-        reason = re.sub(r"(?:\*/|-->|\*\})\s*$", "", reason).strip()
+        # Strip closing comment delimiters so empty `{/* ui-copy-restraint-ignore: */}` is rejected
+        reason = re.sub(r"(?:\*/\s*\}|\*/|-->)\s*$", "", reason).strip()
         if reason:
             ignored.add(idx)
             ignored.add(idx + 1)
@@ -452,8 +454,43 @@ def _strip_comments_preserve_lines(text: str, is_markup: bool = False) -> str:
 
 
 def _mask_disclosure_regions(text: str) -> str:
-    """Replace content inside Popover/Tooltip/HoverCard/details/article with spaces, preserving newlines."""
-    return DISCLOSURE_TAG_RE.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
+    """Mask disclosure/editorial regions (Popover, Tooltip, HoverCard, details, article, role=tooltip) preserving newlines."""
+    chars = list(text)
+    n = len(text)
+    pos = 0
+    while pos < n:
+        m = DISCLOSURE_OPEN_RE.search(text, pos)
+        if not m:
+            break
+        tag = m.group("tag") or m.group("divtag")
+        attrs = m.group("attrs") if m.group("tag") is not None else (m.group("divattrs") or "")
+        if attrs.rstrip().endswith("/"):
+            pos = m.end()
+            continue
+        start = m.start()
+        depth = 1
+        cursor = m.end()
+        tag_re = re.compile(rf"<(/?){re.escape(tag)}\b([^>]*)>", re.IGNORECASE)
+        end_pos = n
+        while depth > 0:
+            tm = tag_re.search(text, cursor)
+            if not tm:
+                end_pos = n
+                break
+            is_close = tm.group(1) == "/"
+            is_self = tm.group(2).rstrip().endswith("/")
+            if is_close:
+                depth -= 1
+            elif not is_self:
+                depth += 1
+            cursor = tm.end()
+            if depth == 0:
+                end_pos = tm.end()
+        for idx in range(start, end_pos):
+            if chars[idx] != "\n":
+                chars[idx] = " "
+        pos = end_pos
+    return "".join(chars)
 
 
 def _line_number_at(text: str, offset: int) -> int:
@@ -826,6 +863,20 @@ def _scan_template_and_code_file(
                 chrome_patterns=chrome_patterns,
                 microcopy_patterns=microcopy_patterns,
             )
+            if line not in ignored_lines and attr_name.lower() in {"subtitle", "description"} and val.strip():
+                end_line = _line_number_at(masked, m.end())
+                window = "\n".join(masked_lines[end_line : min(len(masked_lines), end_line + 8)])
+                if TAB_CONTROL_RE.search(window) or window.lower().count("<button") >= 2:
+                    _record_finding(
+                        buckets,
+                        seen,
+                        "copy_slot_bloat",
+                        rel,
+                        line,
+                        "subtitle-above-tabs",
+                        val.strip(),
+                        "Delete subtitle/description prop directly above tabs/filters; controls explain themselves.",
+                    )
 
     if ext in CODE_EXTS:
         for m in JS_PROP_RE.finditer(masked):
@@ -892,11 +943,20 @@ def _iter_target_files(src_root: Path, extra_i18n: list[Path], excludes: list[st
             found[path.resolve()] = rel_posix
 
     _collect(src_root, src_root)
-    for extra in extra_i18n:
+    used_rels = set(found.values())
+    for idx, extra in enumerate(extra_i18n, start=1):
         p = extra.resolve()
         if not p.exists():
             raise FileNotFoundError(f"i18n path not found: {p}")
-        _collect(p, src_root, prefix=f"@i18n/{p.name}")
+        if p.is_relative_to(src_root):
+            _collect(p, src_root)
+            continue
+        parent_tag = p.parent.name if p.parent.name else f"extra{idx}"
+        base_prefix = f"@i18n/{parent_tag}/{p.name}" if p.is_file() else f"@i18n/{p.name}"
+        if base_prefix in used_rels:
+            base_prefix = f"@i18n/{idx}-{parent_tag}/{p.name}"
+        _collect(p, src_root, prefix=base_prefix)
+        used_rels.update(found.values())
 
     return sorted(found.items(), key=lambda kv: kv[1])
 
@@ -1359,6 +1419,37 @@ def cmd_init_config(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_snippet(args: argparse.Namespace) -> int:
+    verify_cmd = (args.verify_cmd or "").strip()
+    if args.lang == "zh":
+        lines = [
+            "## 界面文案克制",
+            "",
+            "- **优先删槽位**：卡片与图表默认不放装饰胶囊、副标题、显而易见的列表头（如「参评系统」）和默认直觉方向标签（「越高越好」；仅反直觉的「越低越好」才标）。必须交代的公式或口径收进标题旁 `?` 气泡或链接到方法页。",
+            "- **红线 1 — 禁止复述界面**：控件、图表或交互本身已表达的信息禁止写成文字（如「柱状图一览」「点击看详情」「可切换…」紧贴在选项按钮上方）。",
+            "- **红线 2 — 删掉仍看得懂就删整个 DOM**：能删的解释文字直接删整个节点与对应多语言键，不缩成一行灰字敷衍。",
+            "- **红线 3 — 非文章页不放多行口径/免责说明**：仪表盘、榜单、卡片与表单区域不出现两行以上的解释、公式或路线图声明。",
+            "- **短文案纪律**：去掉多余指代和主语，按钮只留动作动词，空状态/报错用中性短语，单句短界面文案末尾不加句号。",
+        ]
+        if verify_cmd:
+            lines.append(f"- **提交前机检**：修改前端或文案后必须运行 `{verify_cmd}` 并通过。")
+    else:
+        lines = [
+            "## UI Copy Restraint",
+            "",
+            "- **Delete slots before editing words**: Omit decorative eyebrow pills, card subtitles, obvious column labels (e.g., \"Participating systems\"), and default-intuition hints (\"Higher is better\" — only label counter-intuitive \"Lower is better\"). Tuck unavoidable formulas or caveats into a `?` popover beside the title or link to a methodology page.",
+            "- **Red Line 1 — Never narrate the UI**: Do not write copy restating what visible controls or charts already show (\"Bar chart overview\", \"Click bar for details\", \"Switch between A, B, C\" right above tabs A/B/C).",
+            "- **Red Line 2 — Deletion test**: If removing helper text leaves the screen understandable, delete the entire DOM node and its i18n keys across locales — do not shrink it into faint gray text.",
+            "- **Red Line 3 — Surface budget**: Zero multi-line (2+ line) methodology, disclaimer, or roadmap blocks on non-editorial surfaces (dashboards, cards, leaderboards, forms).",
+            "- **Microcopy craft**: Strip demonstratives and filler subjects, keep buttons action-only, use terse neutral empty/error states, and drop trailing periods on standalone short UI labels.",
+        ]
+        if verify_cmd:
+            lines.append(f"- **Verify before commit**: Run `{verify_cmd}` after editing UI templates or i18n files.")
+
+    print("\n".join(lines))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Deterministic UI copy-restraint scanner and gate CLI.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1414,6 +1505,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_cfg.add_argument("--out", required=True, help="Output path for config file.")
     p_cfg.add_argument("--force", action="store_true", help="Overwrite existing config file.")
     p_cfg.set_defaults(func=cmd_init_config)
+
+    p_snip = sub.add_parser("snippet", help="Output copy-ready hard rules block for repo agent instructions.")
+    p_snip.add_argument("--format", choices=("agents-md",), default="agents-md", help="Output format.")
+    p_snip.add_argument("--lang", choices=("en", "zh"), default="en", help="Language of the rule block.")
+    p_snip.add_argument("--verify-cmd", default="", help="Optional lint/verify command to include in the block.")
+    p_snip.set_defaults(func=cmd_snippet)
 
     return parser
 
